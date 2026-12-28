@@ -3,7 +3,7 @@
 [![tests](https://github.com/ingriddy1017/gender-gap-mobility/actions/workflows/ci.yml/badge.svg)](https://github.com/ingriddy1017/gender-gap-mobility/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6a1fb0.svg)](LICENSE)
 
-**Live app:** _add your Streamlit Community Cloud link here_
+**Live app:** https://gender-gap-mobility.streamlit.app/regression
 
 A county-level analysis of the gender gap in economic mobility across the United States, with eight interactive
 dashboards. It follows children from low-income families (parents at the 25th income percentile) born 1978–83 and
