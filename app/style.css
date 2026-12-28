@@ -20,7 +20,8 @@
 .stApp, .stApp p, .stApp li, .stApp label, .stApp button, .stApp input, .stApp h1, .stApp h2, .stApp h3, .stApp td, .stApp th {
   font-family: 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif;
 }
-.block-container { padding-top: 2rem; max-width: 1320px; }
+/* Clear Streamlit's fixed top bar (3.75rem) so page headings are never hidden under it. */
+.block-container, [data-testid="stMainBlockContainer"] { padding-top: 4.75rem !important; max-width: 1320px; }
 [data-testid="stAppDeployButton"] { display: none; }
 
 /* ── hero: dark gradient, white text (>= 12:1) ─────────────────────────────────────────────────── */
