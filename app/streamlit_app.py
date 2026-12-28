@@ -1,10 +1,12 @@
-"""Where boys fall behind: interactive dashboards on the gender gap in economic mobility across U.S. counties.
+"""Gender Gap Mobility: interactive dashboards on the gender gap in economic mobility across U.S. counties.
 
 Run locally:  streamlit run app/streamlit_app.py
 """
 from __future__ import annotations
 
 import os
+
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -14,7 +16,8 @@ import streamlit as st
 import ui
 from ui import BLUE, BOYS, GIRLS, GROUP_COLORS, GROUP_DASH, GROUP_SYMBOLS, INK, MUTED, mg
 
-st.set_page_config(page_title="Where boys fall behind", page_icon="📍", layout="wide")
+st.set_page_config(page_title="Gender Gap Mobility", page_icon=str(Path(__file__).with_name("blank_icon.png")),
+                   layout="wide")
 ui.inject_css()
 OUTCOME, RACE = ui.settings()
 G = ui.gaps(RACE, OUTCOME)
@@ -101,7 +104,7 @@ def overview() -> None:
         c.markdown(html_, unsafe_allow_html=True)
 
     st.write("")
-    with st.expander("How to use these dashboards", expanded=False, icon=":material/explore:"):
+    with st.expander("How to use these dashboards", expanded=False):
         st.markdown(
             "- **Sidebar:** pick the outcome (income rank or incarceration) and the race of the children compared. "
             "Every dashboard updates, and the address bar keeps your choice so you can share the view.\n"
@@ -278,7 +281,7 @@ def precision() -> None:
         cb = b.selectbox("Second county", list(NAMES.index), index=list(NAMES.index).index(24031) if 24031 in NAMES.index else 1,
                          format_func=NAMES.get, key="cmp_b")
         if ca == cb:
-            st.warning("Pick two different counties to compare.", icon=":material/info:")
+            st.warning("Pick two different counties to compare.")
         else:
             r = mg.compare(G, ca, cb)
             verdict = ("**They differ** at the 5% level." if abs(r["z"]) > 1.96 else
@@ -503,8 +506,7 @@ def regression() -> None:
                             format_func=lambda k: mg.CONTROLS[k][0], key="reg_controls")
     d = mg.regression_sample(G, xvar)
     if len(d) < 30:
-        st.warning("Too few counties have this regressor for this group. Try card spending or all races.",
-                   icon=":material/error:")
+        st.warning("Too few counties have this regressor for this group. Try card spending or all races.")
         return
     specs = {"(1) No controls": (), "(2) + size, region, mobility": ("log_pop", "region", "pooled_rank"),
              "(3) + boys' incarceration": ("log_pop", "region", "pooled_rank", "jail_boys"),
@@ -539,7 +541,7 @@ def regression() -> None:
         st.write("If the 2020 drop were as good as random, counties with bigger and smaller drops would look alike on "
                  "traits fixed long before 2020. Standardized differences above about 0.1 signal imbalance.")
         bt = mg.balance_table(d, xvar)
-        bt["Balanced?"] = np.where(bt["Std. difference"].abs() < 0.1, "✅ yes", "⚠️ no")
+        bt["Balanced?"] = np.where(bt["Std. difference"].abs() < 0.1, "Yes", "No")
         st.dataframe(bt.round(3).rename_axis("Pre-2020 trait"), width="stretch")
     with tabs[2]:
         st.markdown(
@@ -580,7 +582,7 @@ def explorer() -> None:
                     + (" and excludes zero." if (r["ci_low"] > 0 or r["ci_high"] < 0) else ", which includes zero."))
     else:
         st.info(f"The Atlas withholds the {WHO.lower()}boys' or girls' estimate for this county, so it has no gap for "
-                "this group. Try another race in the sidebar.", icon=":material/visibility_off:")
+                "this group. Try another race in the sidebar.")
 
     a, b = st.columns(2)
     with a:
@@ -620,7 +622,7 @@ def explorer() -> None:
         out["week"] = out["week"].dt.date
         ui.show(fig, out.rename(columns={"week": "Week", "spend": names[fips], "spend_all": "All covered counties"}).round(1))
     st.download_button("Download this county's row (CSV)", allc[allc["countyfips"] == fips].to_csv(index=False),
-                       file_name=f"county_{fips:05d}.csv", mime="text/csv", icon=":material/download:")
+                       file_name=f"county_{fips:05d}.csv", mime="text/csv")
 
 
 # ═══ 8. Policy memo & methods ═══════════════════════════════════════════════════════════════════════
@@ -637,7 +639,7 @@ def memo() -> None:
     tabs = st.tabs(["Policy memo", "Data and methods", "Limitations", "Downloads"])
     with tabs[0]:
         st.markdown(f"""
-**To:** Maryland Governor's Office for Children and the Prince George's County Council
+**To:** Maryland Governor's Office for Children and the Prince George's County Council  
 **Re:** Low-income boys are falling behind girls in Maryland: what the data can and cannot tell you
 
 **Recommendation.** Fund a boys-focused mentoring and summer-jobs program for low-income teens in Prince George's
@@ -701,26 +703,26 @@ suppression by size and region; OLS with HC1 or state-clustered standard errors.
             "- **Tracker updates.** The tracker's files can be revised; the committed snapshot fixes these numbers.")
     with tabs[3]:
         st.download_button("Download the county file (CSV)", ui.counties().to_csv(index=False),
-                           file_name="counties.csv", mime="text/csv", icon=":material/download:")
+                           file_name="counties.csv", mime="text/csv")
         st.download_button(f"Download the current gaps: {WHO.lower()}{SHORT} (CSV)", G.to_csv(index=False),
-                           file_name=f"gaps_{RACE}_{OUTCOME}.csv", mime="text/csv", icon=":material/download:")
+                           file_name=f"gaps_{RACE}_{OUTCOME}.csv", mime="text/csv")
 
 
 # ── navigation ──────────────────────────────────────────────────────────────────────────────────────
-PAGES = [  # (function, title, icon, url path)
-    (overview, "Overview", "map", "overview"),
-    (the_gap, "The gap", "bar_chart", "gap"),
-    (precision, "Precision", "target", "precision"),
-    (shock, "The 2020 shock", "show_chart", "shock"),
-    (visibility, "Who's invisible", "visibility_off", "visibility"),
-    (regression, "Regression lab", "science", "regression"),
-    (explorer, "County explorer", "search", "explorer"),
-    (memo, "Policy memo & methods", "description", "memo"),
+PAGES = [  # (function, title, url path)
+    (overview, "Overview", "overview"),
+    (the_gap, "The gap", "gap"),
+    (precision, "Precision", "precision"),
+    (shock, "The 2020 shock", "shock"),
+    (visibility, "Who's invisible", "visibility"),
+    (regression, "Regression lab", "regression"),
+    (explorer, "County explorer", "explorer"),
+    (memo, "Policy memo & methods", "memo"),
 ]
 # The test suite opens a given dashboard first by setting MOBILITYGAP_START_PAGE (AppTest cannot switch to
 # function pages); everyone else lands on the overview.
 start = os.environ.get("MOBILITYGAP_START_PAGE", "overview")
-pages = [st.Page(f, title=t, icon=f":material/{i}:", url_path=u, default=(u == start)) for f, t, i, u in PAGES]
+pages = [st.Page(f, title=t, url_path=u, default=(u == start)) for f, t, u in PAGES]
 st.navigation(pages).run()
 ui.footer()
 ui.a11y_helper()
