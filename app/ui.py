@@ -125,7 +125,7 @@ def footer() -> None:
         <em>Economic Tracker</em> (Chetty, Friedman, Stepner &amp; the OI Team), Affinity Solutions card spending and
         Womply small-business revenue; county populations from the tracker's GeoIDs file. All numbers are recomputed
         from the committed files.
-        <a href="https://github.com/ingriddy1017/gender-gap-mobility" target="_blank" rel="noopener">View the code,
+        <a href="https://github.com/ingriddy1017/Gender-Gap-Mobility" target="_blank" rel="noopener">View the code,
         report and notebook on GitHub<span class="sr-only"> (opens in a new tab)</span></a>.</footer>""",
         unsafe_allow_html=True)
 

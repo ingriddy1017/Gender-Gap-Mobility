@@ -1,6 +1,6 @@
 # Where do boys from low-income families fall behind girls?
 
-[![tests](https://github.com/ingriddy1017/gender-gap-mobility/actions/workflows/ci.yml/badge.svg)](https://github.com/ingriddy1017/gender-gap-mobility/actions/workflows/ci.yml)
+[![tests](https://github.com/ingriddy1017/Gender-Gap-Mobility/actions/workflows/ci.yml/badge.svg)](https://github.com/ingriddy1017/Gender-Gap-Mobility/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6a1fb0.svg)](LICENSE)
 
 **Live app:** https://gender-gap-mobility.streamlit.app/regression
