@@ -1,0 +1,183 @@
+/* Visual and accessibility layer. Colours match the chart palette in ui.py; every text pair is >= 4.5:1. */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+:root {
+  --ink: #1d1b2e;
+  --muted: #565a6e;        /* 6.6:1 on white */
+  --line: #e4e1ee;
+  --control: #7d8295;      /* control borders, >= 3:1 on white and the sidebar tint */
+  --girls: #a00498;        /* 7.1:1 on white */
+  --boys: #048243;         /* 4.9:1 on white */
+  --accent: #6a1fb0;       /* 7.9:1 on white */
+  --accent-soft: #f3ecfb;
+  --bg-soft: #faf8fd;
+  --focus: #6a1fb0;
+  --radius: 16px;
+  --shadow: 0 1px 2px rgba(29, 27, 46, .05), 0 8px 24px rgba(29, 27, 46, .06);
+}
+
+/* ── base ─────────────────────────────────────────────────────────────────────────────────────── */
+.stApp, .stApp p, .stApp li, .stApp label, .stApp button, .stApp input, .stApp h1, .stApp h2, .stApp h3, .stApp td, .stApp th {
+  font-family: 'Inter', 'Segoe UI', Helvetica, Arial, sans-serif;
+}
+.block-container { padding-top: 2rem; max-width: 1320px; }
+[data-testid="stAppDeployButton"] { display: none; }
+
+/* ── hero: dark gradient, white text (>= 12:1) ─────────────────────────────────────────────────── */
+.hero {
+  position: relative; overflow: hidden;
+  background: radial-gradient(1200px 400px at 85% -20%, rgba(4, 130, 67, .55), transparent 60%),
+              radial-gradient(900px 380px at 0% 120%, rgba(160, 4, 152, .55), transparent 60%),
+              linear-gradient(135deg, #1a1033 0%, #2a1250 55%, #10283a 100%);
+  color: #ffffff; border-radius: 24px; padding: 2.1rem 2.3rem 1.8rem; margin-bottom: 1rem;
+  box-shadow: 0 10px 30px rgba(26, 16, 51, .25);
+}
+.hero .kicker {
+  font-size: .76rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #e9d8ff;
+  margin-bottom: .55rem;
+}
+.hero h1 {
+  text-wrap: balance; color: #ffffff !important;
+  font-size: clamp(1.8rem, 3.4vw, 2.9rem) !important; font-weight: 800 !important; line-height: 1.12 !important;
+  letter-spacing: -.025em; padding: 0 0 .7rem !important; margin: 0 !important;
+}
+.hero p { color: #eceaf5; font-size: 1.02rem; line-height: 1.65; margin: 0; max-width: 64rem; }
+.hero strong { color: #ffffff; }
+.hero .legend-chip {
+  display: inline-block; padding: .1rem .55rem; border-radius: 999px; font-weight: 700; font-size: .85rem;
+  background: #ffffff;
+}
+.hero .chip-girls { color: var(--girls); }
+.hero .chip-boys { color: var(--boys); }
+.hero h1 a, .hero [data-testid="stHeaderActionElements"] { display: none !important; }
+@media (max-width: 640px) { .hero { padding: 1.3rem 1.2rem 1.1rem; border-radius: 18px; } }
+
+/* page headers inside dashboards */
+.page-intro { color: var(--muted); font-size: 1rem; line-height: 1.6; margin: -.3rem 0 1rem; max-width: 62rem; }
+
+/* ── headline numbers as cards ────────────────────────────────────────────────────────────────── */
+[data-testid="stMetric"] {
+  background: linear-gradient(90deg, var(--girls), var(--accent) 55%, var(--boys)) top / 100% 4px no-repeat, #fff;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 1rem 1.15rem .85rem; box-shadow: var(--shadow); height: 100%;
+}
+[data-testid="stColumn"] > [data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] > [data-testid="stMetric"]) { height: 100%; }
+[data-testid="stElementContainer"]:has(> [data-testid="stMetric"]) { flex: 1 1 auto; height: 100%; }
+[data-testid="stMetricLabel"] p { font-size: .86rem !important; font-weight: 600; color: var(--muted); }
+[data-testid="stMetricValue"] { font-size: clamp(1.4rem, 2.1vw, 2rem) !important; font-weight: 700; color: var(--ink); }
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] *,
+[data-testid="stMetricLabel"], [data-testid="stMetricLabel"] * {
+  white-space: normal !important; overflow: visible !important; text-overflow: clip !important;
+}
+[data-testid="stMetricDelta"] svg { display: none; }   /* arrows imply good/bad; the text says it */
+
+/* finding cards */
+.finding {
+  background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 1rem 1.1rem; height: 100%;
+}
+.finding .num { font-size: 1.6rem; font-weight: 800; color: var(--accent); line-height: 1.1; }
+.finding .what { font-weight: 600; color: var(--ink); margin: .35rem 0 .2rem; }
+.finding .why { color: var(--muted); font-size: .9rem; line-height: 1.5; }
+
+/* ── containers ───────────────────────────────────────────────────────────────────────────────── */
+[data-testid="stAlertContainer"] { border-radius: var(--radius); }
+[data-testid="stExpander"] details {
+  border: 1px solid var(--line); border-radius: var(--radius); background: #fff; box-shadow: var(--shadow);
+}
+[data-testid="stExpander"] summary p { font-weight: 600; }
+[data-testid="stCode"] pre { border-radius: 12px; border: 1px solid var(--line); }
+[data-testid="stDataFrame"] { border-radius: 12px; overflow: hidden; }
+[data-testid="stPlotlyChart"] {
+  background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
+  padding: .5rem .6rem .2rem; box-shadow: var(--shadow);
+}
+
+/* ── buttons ──────────────────────────────────────────────────────────────────────────────────── */
+.stButton > button, .stDownloadButton > button, .stLinkButton > a {
+  border-radius: 999px; border: 1px solid var(--control); background: #fff; font-weight: 500;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.stButton > button:hover, .stDownloadButton > button:hover, .stLinkButton > a:hover {
+  border-color: var(--accent); color: var(--accent); background: var(--accent-soft);
+}
+
+/* ── tabs as pills ────────────────────────────────────────────────────────────────────────────── */
+.stTabs [role="tablist"] {
+  gap: .3rem; padding: .3rem; background: var(--bg-soft);
+  border: 1px solid var(--line); border-radius: 18px; box-shadow: none;
+}
+@media (min-width: 641px) { .stTabs [role="tablist"] { flex-wrap: wrap; } }
+.stTabs [role="tab"] {
+  height: auto; padding: .45rem .95rem; border-radius: 999px; color: var(--muted);
+  border: none; white-space: nowrap; transition: background .15s, color .15s;
+}
+.stTabs [role="tab"] p { font-weight: 500; font-size: .9rem; }
+.stTabs [role="tab"]:hover { color: var(--accent); background: rgba(106, 31, 176, .06); }
+.stTabs [role="tab"][aria-selected="true"] { background: #fff; color: var(--accent); box-shadow: 0 1px 3px rgba(29, 27, 46, .14); }
+.stTabs [role="tab"][aria-selected="true"] p { font-weight: 600; }
+.stTabs .react-aria-SelectionIndicator,
+.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] { display: none !important; }
+.stTabs [role="tabpanel"] { padding-top: 1.1rem; }
+
+/* ── sidebar ──────────────────────────────────────────────────────────────────────────────────── */
+[data-testid="stSidebar"] { background: linear-gradient(180deg, #fbf8fe 0%, #f1eef9 100%); border-right: 1px solid var(--line); }
+[data-testid="stSidebar"] h2 { font-size: 1.1rem !important; font-weight: 700; }
+[data-testid="stSidebar"] h3 {
+  font-size: .75rem !important; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
+  color: var(--muted); padding-top: .9rem !important; margin-top: .3rem; border-top: 1px solid var(--line);
+}
+[data-testid="stSidebar"] h2 a, [data-testid="stSidebar"] h3 a { display: none !important; }
+[data-testid="stSidebarNav"] a { border-radius: 10px; }
+[data-testid="stSidebarNav"] a[aria-current="page"] { background: var(--accent-soft); }
+[data-testid="stSidebarNav"] a[aria-current="page"] span { color: var(--accent); font-weight: 600; }
+
+/* ── footer ───────────────────────────────────────────────────────────────────────────────────── */
+footer.footer {
+  margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--line);
+  font-size: .84rem; color: var(--muted); line-height: 1.6;
+}
+footer.footer a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+
+/* ══ accessibility layer ═══════════════════════════════════════════════════════════════════════ */
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p { color: var(--muted) !important; opacity: 1 !important; }
+[data-baseweb="select"] > div, [data-baseweb="input"], [data-baseweb="textarea"] { border: 1px solid var(--control) !important; }
+
+.stApp a:focus-visible, .stApp button:focus-visible, .stApp summary:focus-visible,
+.stApp [role="tab"]:focus-visible, .stApp [role="slider"]:focus-visible,
+.stApp [tabindex]:not([tabindex="-1"]):not(main):focus-visible {
+  outline: 3px solid var(--focus) !important; outline-offset: 2px !important;
+}
+.stApp [data-baseweb="select"]:focus-within, .stApp [data-baseweb="input"]:focus-within {
+  outline: 3px solid var(--focus) !important; outline-offset: 1px !important; border-radius: 10px;
+}
+.stApp label:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+
+.stApp button[aria-label^="Help for"], [data-testid="stTooltipHoverTarget"] {
+  min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center;
+}
+.stApp [data-baseweb="slider"] [role="slider"] { width: 24px !important; height: 24px !important; }
+
+.stApp h2.chart-title {
+  font-size: 1.05rem !important; font-weight: 650 !important; color: var(--ink);
+  padding: .3rem 0 .15rem !important; margin: 0 !important; line-height: 1.4 !important;
+}
+.stApp h2.chart-title a, .stApp h2.chart-title [data-testid="stHeaderActionElements"],
+.stApp h2.section a, .stApp h2.section [data-testid="stHeaderActionElements"] { display: none !important; }
+.stApp h2.section { font-size: 1.45rem !important; font-weight: 750 !important; letter-spacing: -.01em; padding: .2rem 0 .2rem !important; }
+
+.sr-only {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+[data-testid="stElementContainer"]:has(iframe[title="accessibility helper"]),
+[data-testid="stElementContainer"]:has(iframe[srcdoc*="a11y-helper"]),
+[data-testid="stElementContainer"]:has(iframe[height="0"]) { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation-duration: .01ms !important;
+                           animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}
+
+/* Streamlit makes the scrolling main area focusable (so arrow keys scroll it); show where focus is. */
+.stApp main:focus-visible, .stApp [data-testid="stMain"]:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }

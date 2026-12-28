@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+*.egg-info/
+.venv/
+venv/
+.DS_Store
+.streamlit/secrets.toml
+
+# 41 MB; scripts/build_data.py downloads it when you rebuild the processed data
+data/raw/tracker/Affinity - County - Daily.csv
