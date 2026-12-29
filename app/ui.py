@@ -45,25 +45,50 @@ OUTCOME_HELP = {
 
 
 # ── data (cached) ───────────────────────────────────────────────────────────────────────────────────
+# Each cache is keyed on the data file's modification time as well as the code, so a redeploy with new data
+# never serves a table cached from the old files.
+PROCESSED = ROOT / "data" / "processed"
+
+
+def _stamp(name: str) -> float:
+    return (PROCESSED / name).stat().st_mtime
+
+
 @st.cache_data(show_spinner=False)
-def counties() -> pd.DataFrame:
+def _counties(stamp: float) -> pd.DataFrame:
     return mg.load_counties()
 
 
 @st.cache_data(show_spinner=False)
-def weekly() -> pd.DataFrame:
+def _weekly(stamp: float) -> pd.DataFrame:
     return mg.load_weekly()
 
 
 @st.cache_data(show_spinner=False)
-def geojson() -> dict:
-    return json.loads((ROOT / "data" / "processed" / "counties_geo.json").read_text())
+def _geojson(stamp: float) -> dict:
+    return json.loads((PROCESSED / "counties_geo.json").read_text())
 
 
 @st.cache_data(show_spinner=False)
-def gaps(race: str, outcome: str) -> pd.DataFrame:
+def _gaps(race: str, outcome: str, stamp: float) -> pd.DataFrame:
     g, _ = mg.shrink(mg.gap_frame(counties(), race, outcome))
     return g
+
+
+def counties() -> pd.DataFrame:
+    return _counties(_stamp("counties.csv"))
+
+
+def weekly() -> pd.DataFrame:
+    return _weekly(_stamp("tracker_weekly.csv.gz"))
+
+
+def geojson() -> dict:
+    return _geojson(_stamp("counties_geo.json"))
+
+
+def gaps(race: str, outcome: str) -> pd.DataFrame:
+    return _gaps(race, outcome, _stamp("counties.csv"))
 
 
 # ── global settings, kept in the URL so any view can be shared ──────────────────────────────────────

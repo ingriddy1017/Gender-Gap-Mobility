@@ -65,9 +65,13 @@ TERM_LABELS = {"Intercept": "Intercept", **X_LABELS, **{v[1]: v[0] for v in mg.C
 FAV, UNFAV = ui.favour_words(OUTCOME)
 
 
-@st.cache_data(show_spinner=False)
 def headline_numbers() -> dict:
-    """Everything the overview cards and the memo quote, computed once from the committed data."""
+    """Everything the overview cards and the memo quote, computed once per version of the committed data."""
+    return _headline_numbers(ui._stamp("counties.csv"))
+
+
+@st.cache_data(show_spinner=False)
+def _headline_numbers(stamp: float) -> dict:
     c = ui.counties()
     base = mg.gap_frame(c)
     t = mg.mean_gap_tests(base)
