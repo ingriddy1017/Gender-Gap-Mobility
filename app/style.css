@@ -93,6 +93,9 @@
   background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
   padding: .5rem .6rem .2rem; box-shadow: var(--shadow);
 }
+/* The card's padding and border make a chart 9px taller than the box Streamlit reserves for it, which turned that
+   box into a tiny scroll area keyboard users cannot reach (axe: scrollable-region-focusable). Let it show instead. */
+[data-testid="stElementContainer"]:has([data-testid="stPlotlyChart"]) { overflow: visible !important; margin-bottom: 9px; }
 
 /* ── buttons ──────────────────────────────────────────────────────────────────────────────────── */
 .stButton > button, .stDownloadButton > button, .stLinkButton > a {
@@ -182,3 +185,20 @@ footer.footer a { color: var(--accent); text-decoration: underline; text-underli
 
 /* Streamlit makes the scrolling main area focusable (so arrow keys scroll it); show where focus is. */
 .stApp main:focus-visible, .stApp [data-testid="stMain"]:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+
+/* ── bottom line: one-sentence takeaway at the top of each page ───────────────────────────────── */
+.takeaway {
+  display: flex; gap: .9rem; align-items: baseline; margin: .2rem 0 1.1rem; padding: .85rem 1.1rem;
+  background: var(--accent-soft); border-left: 4px solid var(--accent); border-radius: 0 12px 12px 0;
+  max-width: 68rem;
+}
+.takeaway .label {
+  flex: none; font-size: .72rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--accent);
+}
+.takeaway .text { color: var(--ink); font-size: 1.02rem; line-height: 1.55; }
+.takeaway .text strong { color: var(--ink); }
+@media (max-width: 640px) { .takeaway { flex-direction: column; gap: .25rem; } }
+
+/* section label above a row of finding cards */
+.cards-label { font-size: .8rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+  margin: .2rem 0 .5rem; }

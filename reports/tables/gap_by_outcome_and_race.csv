@@ -1,0 +1,21 @@
+,Outcome,Counties,Boys (per child),Girls (per child),Gap per county,Gap per child,Share where girls are ahead or higher
+All races,Household income rank,3120,39.33,42.25,-1.798,-2.92,0.806
+All races,Individual income rank,3120,45.638,40.783,8.216,4.855,0.024
+All races,Employment rate,3120,72.348,73.175,1.3,-0.827,0.408
+All races,Marriage rate,3120,31.732,35.878,-4.625,-4.146,0.861
+All races,Incarceration rate,3111,4.707,0.424,3.446,4.284,0.966
+Black,Household income rank,1615,30.241,34.614,-2.821,-4.374,0.803
+Black,Individual income rank,1615,38.911,41.395,0.181,-2.483,0.531
+Black,Employment rate,1615,70.293,81.57,-8.551,-11.277,0.877
+Black,Marriage rate,1615,14.226,13.308,0.862,0.918,0.36
+Black,Incarceration rate,1549,10.923,0.563,10.628,10.36,0.984
+Hispanic,Household income rank,1737,42.075,43.959,-0.618,-1.884,0.598
+Hispanic,Individual income rank,1737,49.646,42.688,9.292,6.958,0.067
+Hispanic,Employment rate,1737,76.644,75.841,2.142,0.803,0.393
+Hispanic,Marriage rate,1737,32.549,36.866,-3.37,-4.317,0.679
+Hispanic,Incarceration rate,1636,3.266,0.245,2.992,3.021,0.855
+White,Household income rank,3093,43.813,46.077,-1.718,-2.265,0.784
+White,Individual income rank,3093,48.62,39.877,10.234,8.743,0.01
+White,Employment rate,3093,74.967,70.867,4.275,4.1,0.189
+White,Marriage rate,3093,41.726,48.075,-5.786,-6.348,0.887
+White,Incarceration rate,3083,3.109,0.466,2.433,2.643,0.943

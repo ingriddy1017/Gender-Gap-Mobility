@@ -1,16 +1,16 @@
 name,gap,gap_se,reliability,gap_adj
-"District Of Columbia, DC",-6.95,0.27,0.96,-6.73
-"Prince Georges, MD",-6.51,0.28,0.96,-6.31
-"San Francisco, CA",-6.7,0.38,0.92,-6.3
-"Richmond City, VA",-6.44,0.4,0.92,-6.05
-"Baltimore City, MD",-5.52,0.21,0.97,-5.43
-"St Louis City, MO",-5.49,0.27,0.96,-5.33
-"Mecklenburg, NC",-5.41,0.31,0.95,-5.21
-"Fairfield, CT",-5.47,0.43,0.9,-5.11
-"Montgomery, MD",-5.38,0.37,0.92,-5.11
-"Orange, CA",-5.16,0.2,0.98,-5.09
-"Fulton, GA",-5.12,0.26,0.96,-4.99
-"Broward, FL",-5.04,0.2,0.98,-4.96
-"Howard, MD",-6.18,0.82,0.72,-4.95
-"Mercer, NJ",-5.49,0.55,0.85,-4.93
-"Santa Clara, CA",-5.04,0.27,0.96,-4.9
+"District of Columbia, DC",-6.95,0.27,0.95,-6.75
+"San Francisco, CA",-6.7,0.38,0.91,-6.33
+"Prince George's, MD",-6.51,0.28,0.95,-6.32
+"Richmond City, VA",-6.44,0.4,0.91,-6.09
+"Baltimore City, MD",-5.52,0.21,0.97,-5.44
+"St. Louis City, MO",-5.49,0.27,0.95,-5.36
+"Mecklenburg, NC",-5.41,0.31,0.94,-5.24
+"Fairfield, CT",-5.47,0.43,0.89,-5.16
+"Montgomery, MD",-5.38,0.37,0.92,-5.15
+"Howard, MD",-6.18,0.82,0.69,-5.1
+"Orange, CA",-5.16,0.2,0.98,-5.1
+"Fulton, GA",-5.12,0.26,0.96,-5.01
+"Mercer, NJ",-5.49,0.55,0.83,-5.01
+"Broward, FL",-5.04,0.2,0.97,-4.97
+"Santa Clara, CA",-5.04,0.27,0.95,-4.92

@@ -4,7 +4,8 @@ import pytest
 st_testing = pytest.importorskip("streamlit.testing.v1")
 APP = "../app/streamlit_app.py"
 PAGES = ["overview", "gap", "precision", "shock", "visibility", "regression", "explorer", "memo"]
-SETTINGS = [("kfr", "pooled"), ("kfr", "black"), ("jail", "hisp"), ("jail", "white")]
+SETTINGS = [("kfr", "pooled"), ("kfr", "black"), ("kir", "pooled"), ("working", "black"), ("married", "white"),
+            ("jail", "hisp")]
 
 
 def open_page(monkeypatch, page: str, outcome: str = "kfr", race: str = "pooled"):
@@ -43,3 +44,10 @@ def test_settings_reach_the_url(monkeypatch):
     at.radio("outcome").set_value("jail").run()
     v = at.query_params.get("outcome")
     assert (v[0] if isinstance(v, list) else v) == "jail"
+
+
+def test_explorer_rank_reads_the_right_way(monkeypatch):
+    # Prince George's has one of the largest girls-ahead gaps, so it must rank near the top, not the bottom.
+    at = open_page(monkeypatch, "explorer")
+    text = " ".join(m.value for m in at.markdown)
+    assert "**3 of 3,120**" in text and "more in girls' favour than **99.9%**" in text

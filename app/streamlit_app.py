@@ -33,7 +33,27 @@ def better_share(d: pd.DataFrame) -> float:
 
 
 X_LABELS = {"spend_apr": "April 2020 card spending change", "revenue_apr": "April 2020 small-business revenue change"}
-TERM_LABELS = {"Intercept": "Intercept (Midwest)", **X_LABELS, **{v[1]: v[0] for v in mg.CONTROLS.values()}}
+TERM_LABELS = {"Intercept": "Intercept", **X_LABELS, **{v[1]: v[0] for v in mg.CONTROLS.values()}}
+FAV, UNFAV = ui.favour_words(OUTCOME)
+
+
+@st.cache_data(show_spinner=False)
+def headline_numbers() -> dict:
+    """Everything the overview cards and the memo quote, computed once from the committed data."""
+    c = ui.counties()
+    base = mg.gap_frame(c)
+    t = mg.mean_gap_tests(base)
+    prof = mg.outcome_profile(c)
+    black = mg.outcome_profile(c, "black")
+    hvo = mg.household_vs_own(c)
+    d = mg.regression_sample(base)
+    rt = mg.robustness_table(d)
+    sup = mg.suppression(c)
+    prec = mg.precision_table(base)
+    sh, _ = mg.shrink(base)
+    gg = mg.add_groups(sh)
+    return {"t": t, "prof": prof, "black": black, "hvo": hvo, "rt": rt, "sup": sup, "prec": prec,
+            "shock": mg.shock_table(gg), "base": sh, "d": d}
 
 
 # ═══ 1. Overview ════════════════════════════════════════════════════════════════════════════════════
@@ -41,126 +61,245 @@ def overview() -> None:
     ui.hero("U.S. counties · children born 1978–83 · low-income families",
             "Where do boys from low-income families fall behind girls?",
             "Using the Opportunity Atlas, this compares the adult outcomes of <strong>boys and girls who grew up in "
-            "the same county</strong>, in families at the 25th income percentile. It then asks how precisely each "
-            "county's gap is known, which counties the private-sector data of 2020 can and cannot see, whose outcomes "
-            "are withheld for privacy, and what a policymaker can and cannot conclude. Colour key: "
-            '<span class="legend-chip chip-girls">purple = girls ahead</span> '
+            "the same county</strong>, in families at the 25th income percentile: household and own income, work, "
+            "marriage and incarceration. It asks how precisely each county's gap is known, what the private-sector "
+            "data of 2020 add, whose outcomes are withheld for privacy, and what a policymaker can conclude. "
+            'Colour key: <span class="legend-chip chip-girls">purple = girls ahead</span> '
             '<span class="legend-chip chip-boys">green = boys ahead</span>.')
 
-    t = mg.mean_gap_tests(G)
+    h = headline_numbers()
+    prof, black, hvo = h["prof"], h["black"], h["hvo"]
+    ui.takeaway(
+        f"Girls from low-income families end up in <strong>higher-income households</strong> than boys in "
+        f"{prof.iloc[0]['Share where girls are ahead or higher']:.0%} of counties, but mostly through marriage: on "
+        f"<strong>their own earnings, boys still out-rank girls</strong> almost everywhere. The exception is Black "
+        f"children, whose boys trail girls on their own earnings and work as well.")
+
+    t = mg.mean_gap_tests(G, OUTCOME)
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Counties compared", f"{len(G):,}",
               help="Counties with both a boys' and a girls' estimate for this race and outcome.")
-    c2.metric(f"Counties where {WHO.lower()}girls do better", f"{better_share(G):.0%}")
+    c2.metric(f"Counties where {WHO}{ui.ahead_words(OUTCOME)}", f"{better_share(G):.0%}")
     c3.metric("Average gap, per county", ui.fmt_gap(t["mean_gap"], OUTCOME),
               help=f"95% CI {t['gap_lo']:+.2f} to {t['gap_hi']:+.2f}. Every county counts once.")
     c4.metric("Average gap, per child", ui.fmt_gap(t["wmean_gap"], OUTCOME),
-              help=f"95% CI {t['wgap_lo']:+.2f} to {t['wgap_hi']:+.2f}. Counties weighted by their low-income children.")
+              help=f"95% CI {t['wgap_lo']:+.2f} to {t['wgap_hi']:+.2f}. Counties weighted by their children with "
+                   "below-median-income parents.")
 
-    ui.section("The map", "Each county's gap between boys and girls. Raw estimates from small counties are noisy, "
-               "so the default view adjusts each one for its reliability: precise counties keep their own estimate, "
-               "noisy ones are pulled toward the national average in proportion to their noise.")
-    a, b = st.columns([1, 1])
+    ui.section("The map", f"Each county's gap in {WHO}{SHORT} ({ui.OUTCOME_WHEN[OUTCOME]}). Raw estimates "
+               "from small counties are noisy, so the default view adjusts each one for its reliability: precise "
+               "counties keep their own estimate, noisy ones are pulled toward the average for counties of their size.")
+    a, b, c = st.columns([1, 1.2, 1])
     adjusted = a.toggle("Adjust for reliability", value=True, key="map_adjusted",
                         help="Empirical Bayes: reliability = signal variance / (signal variance + SE²).")
+    relative = b.radio("Colour each county by", ["Who is ahead", "Distance from the national average"],
+                       horizontal=True, key="map_relative",
+                       help="Who is ahead: 0 is the dividing line. Distance from the average: shows where the gap is "
+                            "unusually large or small, which matters when nearly every county leans the same way.")
     states = ["All states"] + sorted(G["stateabbrev"].unique())
-    state = b.selectbox("Zoom to a state", states, key="map_state")
+    state = c.selectbox("Zoom to a state", states, key="map_state")
     col = "gap_adj" if adjusted else "gap"
-    zmax = float(np.nanpercentile(G["gap"].abs(), 95))
-    fig = ui.county_map(G, col, f"{'Reliability-adjusted' if adjusted else 'Raw'} gap in {WHO.lower()}{SHORT}, "
-                        "boys − girls", f"Gap ({UNIT})", zmax=zmax, state=None if state == "All states" else state)
-    view = G if state == "All states" else G[G["stateabbrev"] == state]
+    m = G.copy()
+    centre = 0.0
+    if relative.startswith("Distance"):
+        centre = float(mg.wmean(G["gap"], G["w"]))
+        m["shown"] = m[col] - centre
+        label = f"Gap minus the national per-child average ({centre:+.1f})"
+    else:
+        m["shown"] = m[col]
+        label = f"Gap ({UNIT})"
+    zmax = float(np.nanpercentile((m["shown"]).abs(), 95))
+    fig = ui.county_map(m, "shown", f"{'Reliability-adjusted' if adjusted else 'Raw'} gap in {WHO}{SHORT}, "
+                        "boys − girls" + (", relative to the national average" if centre else ""), label,
+                        zmax=zmax, state=None if state == "All states" else state)
+    if OUTCOME == "jail":                                   # more incarceration of boys = girls ahead = purple
+        fig.update_traces(colorscale=ui.DIVERGING_REVERSED)
+    view = m if state == "All states" else m[m["stateabbrev"] == state]
     ui.show(fig, view[["name", "gap", "gap_se", "gap_adj", "reliability", "w"]]
             .rename(columns={"name": "County", "gap": "Gap", "gap_se": "Standard error", "gap_adj": "Adjusted gap",
-                             "reliability": "Reliability", "w": "Low-income children"})
-            .sort_values("Adjusted gap").round(2),
-            note=f"{GAP_AXIS}. Grey = close to 0. Counties without both estimates are blank.")
+                             "reliability": "Reliability", "w": "Low-income children (2000)"})
+            .sort_values("Adjusted gap", key=lambda s: mg.favour_key(s, OUTCOME)).round(2),
+            note=f"{GAP_AXIS}. Purple = more in girls' favour, green = more in boys' favour"
+                 + (" than the national average" if centre else "") + ". Grey = close to "
+                 + ("the average." if centre else "0.") + " Counties without both estimates are blank.")
 
     ui.section("What the data say")
-    base = mg.gap_frame(ui.counties())
-    t0 = mg.mean_gap_tests(base)
-    rg = mg.race_gaps(ui.counties())
-    jail = mg.race_gaps(ui.counties(), "jail")
-    gg = mg.add_groups(base)
-    sh = mg.shock_table(gg)
-    sup = mg.suppression(ui.counties())
+    st.markdown('<div class="cards-label">Headline findings · all races unless stated</div>', unsafe_allow_html=True)
+    sh = h["shock"]
+    full = h["rt"].iloc[2]
+    q1 = h["prec"].iloc[0]
     cards = [
-        ui.finding(f"{t0['share_girls_ahead']:.0%}", "of counties: low-income girls out-rank boys as adults",
-                   f"By {abs(t0['mean_gap']):.1f} points in the average county and {abs(t0['wmean_gap']):.1f} for the "
-                   f"average child; the gap is largest in big urban counties."),
-        ui.finding(f"{rg.loc['Black', 'Mean gap (per child)']:+.1f}", "points: the gap among Black children",
-                   f"Larger than any other group's. Black boys' incarceration rate is "
-                   f"{jail.loc['Black', 'Mean gap (per child)']:.0f} points above Black girls'."),
+        ui.finding(f"{prof.loc['Household income rank', 'Share where girls are ahead or higher']:.0%}",
+                   "of counties: low-income girls reach a higher household income rank than boys",
+                   f"By {abs(prof.loc['Household income rank', 'Gap per child']):.1f} points for the average child, "
+                   "and most in big urban counties."),
+        ui.finding(f"{1 - prof.loc['Individual income rank', 'Share where girls are ahead or higher']:.0%}",
+                   "of counties: boys out-rank girls on their own earnings",
+                   f"By {prof.loc['Individual income rank', 'Gap per child']:.1f} points per child. Girls marry more "
+                   f"({hvo.loc['Girls', 'Married in 2015 (%)']:.0f}% vs {hvo.loc['Boys', 'Married in 2015 (%)']:.0f}%) "
+                   f"and their spouses rank far higher ({hvo.loc['Girls', 'Spouse' + chr(39) + 's own income rank (if married)']:.0f} "
+                   f"vs {hvo.loc['Boys', 'Spouse' + chr(39) + 's own income rank (if married)']:.0f})."),
+        ui.finding(f"{black.loc['Employment rate', 'Gap per child']:+.0f} pp",
+                   "employment gap between Black boys and Black girls",
+                   f"Black boys trail Black girls on their own earnings too "
+                   f"({black.loc['Individual income rank', 'Gap per child']:+.1f} points), and are incarcerated "
+                   f"{black.loc['Incarceration rate', 'Gap per child']:.0f} points more often."),
         ui.finding(f"{sh.iloc[0]['Card spending (%)']:.0f}% vs {sh.iloc[2]['Card spending (%)']:.0f}%",
-                   "April 2020 card spending: girls-far-ahead vs. smallest-gap counties",
-                   "A real difference, but it mostly reflects county size: big cities had both bigger 2020 drops "
-                   "and bigger gaps. The 2020 shock cannot have caused a gap measured years earlier."),
-        ui.finding(f"{sup['share']:.0%}", "of counties: Black boys' outcome is withheld for privacy",
-                   f"{sup['by_size'].iloc[0]['share_suppressed']:.0%} of the smallest counties, so the children least "
-                   "likely to be counted are Black boys in small rural places."),
+                   "April 2020 card spending: counties most vs. least in girls' favour",
+                   f"The link disappears once pre-2020 county traits are held fixed (slope "
+                   f"{full['Slope']:+.3f}, p = {full['p-value']:.2f}): richer, denser, more educated counties had both "
+                   "bigger drops and bigger gaps."),
+        ui.finding(f"{q1['noise_share']:.0%}", "of the spread in small counties' gaps is sampling noise",
+                   "So raw county rankings mostly rank luck. The maps and rankings here adjust for reliability."),
+        ui.finding(f"{h['sup']['share']:.0%}", "of counties: Black boys' outcome is withheld for privacy",
+                   f"{h['sup']['by_size'].iloc[0]['share_suppressed']:.0%} of the smallest counties, so the children "
+                   "least likely to be counted are Black boys in small rural places."),
     ]
-    cols = st.columns(4)
-    for c, html_ in zip(cols, cards):
-        c.markdown(html_, unsafe_allow_html=True)
+    for row in (cards[:3], cards[3:]):
+        cols = st.columns(3)
+        for c_, html_ in zip(cols, row):
+            c_.markdown(html_, unsafe_allow_html=True)
+        st.write("")
 
-    st.write("")
     with st.expander("How to use these dashboards", expanded=False):
         st.markdown(
-            "- **Sidebar:** pick the outcome (income rank or incarceration) and the race of the children compared. "
-            "Every dashboard updates, and the address bar keeps your choice so you can share the view.\n"
-            "- **The gap:** how big it is, how it varies, and whether it depends on weighting by children.\n"
-            "- **Precision:** confidence intervals for any county, and why small counties should not be ranked.\n"
+            "- **Sidebar:** pick the outcome (household or own income, employment, marriage, incarceration) and the "
+            "race of the children compared. Every dashboard updates, and the address bar keeps your choice so you can "
+            "share the view.\n"
+            "- **The gap:** how big it is, how it varies, and how household income differs from own earnings.\n"
+            "- **Precision:** confidence intervals for any county, and why small counties should not be ranked raw.\n"
             "- **The 2020 shock:** what card and small-business data saw in 2020, and which counties they miss.\n"
             "- **Who's invisible:** where the Atlas withholds estimates to protect privacy.\n"
-            "- **Regression lab:** add controls and change standard errors to see what the 2020 link survives.\n"
-            "- **County explorer:** everything about one county.\n"
+            "- **Regression lab:** add controls, weights and fixed effects to see whether the 2020 link survives.\n"
+            "- **County explorer:** everything about one county, and how it compares.\n"
             "- **Policy memo:** what a policymaker can and cannot conclude, and the methods behind it all.\n\n"
             "Every chart has a **Show the numbers** table underneath it.")
 
 
 # ═══ 2. The gap ═════════════════════════════════════════════════════════════════════════════════════
+def gap_takeaway(t: dict) -> str:
+    share = better_share(G)
+    lean = ("girls" if share >= .5 else "boys")
+    side = share if share >= .5 else 1 - share
+    if OUTCOME == "married":
+        return (f"{WHO}girls are married more often than {WHO}boys in {share:.0%} of counties, by "
+                f"{abs(t['wmean_gap']):.1f} points for the average child.")
+    return (f"In {side:.0%} of counties {WHO}{lean} do better on "
+            f"{SHORT}; for the average child the gap is <strong>{ui.fmt_gap(t['wmean_gap'], OUTCOME)}</strong>. "
+            "It is widest in the biggest counties, and the long tails are mostly small, noisy ones.")
+
+
 def the_gap() -> None:
     ui.page_title("The gap, county by county",
-                  f"How far {WHO.lower()}boys and girls from low-income families end up apart, in {SHORT}, "
-                  "and how much that depends on which counties you count.")
-    tabs = st.tabs(["Distribution", "Boys vs. girls", "By county size", "By race", "Is it real?"])
+                  f"How far {WHO}boys and girls from low-income families end up apart, in {SHORT} "
+                  f"({ui.OUTCOME_WHEN[OUTCOME]}), and how much that depends on which counties you count.")
+    t = mg.mean_gap_tests(G, OUTCOME)
+    ui.takeaway(gap_takeaway(t))
+    tabs = st.tabs(["Distribution", "Own vs. household income", "Boys vs. girls", "By county size", "By race",
+                    "Is it real?"])
 
     with tabs[0]:
         per_child = st.radio("Count", ["Each county once", "Each low-income child"], horizontal=True,
-                             key="hist_weight", help="Per child: each county counts by its number of low-income "
-                                                     "children, so Los Angeles outweighs a county of 300.")
-        d = G[G["w"].notna()] if per_child.startswith("Each low") else G
-        lo, hi = np.nanpercentile(G["gap"], [0.5, 99.5])
+                             key="hist_weight", help="Per child: each county counts by its number of children with "
+                                                     "below-median-income parents, so Los Angeles outweighs a county "
+                                                     "of 300.")
         child = per_child.startswith("Each low")
+        d = G[G["w"].notna()] if child else G
+        lo, hi = np.nanpercentile(G["gap"], [0.5, 99.5])
         fig = go.Figure()
         ahead = ui.girls_better(d["gap"], OUTCOME)
-        for who, part, color, shape in [("Girls ahead", d[ahead], GIRLS, ""), ("Boys ahead", d[~ahead], BOYS, "/")]:
+        names = ("Girls higher", "Boys higher") if OUTCOME == "married" else ("Girls ahead", "Boys ahead")
+        for who, part, color, shape in [(names[0], d[ahead], GIRLS, ""), (names[1], d[~ahead], BOYS, "/")]:
             fig.add_trace(go.Histogram(
                 x=part["gap"], y=part["w"] if child else None, histfunc="sum" if child else "count",
                 histnorm=None, xbins=dict(start=np.floor(lo), end=np.ceil(hi), size=0.5), name=who,
-                marker=dict(color=color, line=dict(color="white", width=1), pattern=dict(shape=shape, fgcolor="white", fillmode="overlay", solidity=0.25)),
+                marker=dict(color=color, line=dict(color="white", width=1),
+                            pattern=dict(shape=shape, fgcolor="white", fillmode="overlay", solidity=0.25)),
                 hovertemplate=f"{who}<br>Gap %{{x}}<br>%{{y:,.0f}} " + ("children" if child else "counties")
                               + "<extra></extra>"))
         fig.update_layout(barmode="stack", legend=dict(orientation="h", y=1.1, x=0))
-        med = mg.wquantile(d["gap"], d["w"], .5) if per_child.startswith("Each low") else d["gap"].median()
+        med = mg.wquantile(d["gap"], d["w"], .5) if child else d["gap"].median()
         fig.add_vline(x=0, line=dict(color=INK, width=1.5))
         fig.add_vline(x=med, line=dict(color=INK, width=2, dash="dash"))
-        fig.add_annotation(x=med, y=1, yref="paper", text=f"Median {med:+.1f}", showarrow=False, xanchor="right",
-                           yanchor="top", font=dict(color=INK), bgcolor="white", xshift=-4)
-        ui.layout(fig, f"How the {WHO.lower()}gap is spread across counties",
+        fig.add_annotation(x=med, y=1, yref="paper", text=f"Median {med:+.1f}", showarrow=False,
+                           xanchor="right" if med < 0 else "left", yanchor="top", font=dict(color=INK),
+                           bgcolor="white", xshift=-4 if med < 0 else 4)
+        ui.layout(fig, f"How the {WHO}gap in {SHORT} is spread across counties",
                   "Low-income children" if child else "Counties", 400, GAP_AXIS)
         fig.update_xaxes(range=[lo, hi])
         unit = "Low-income children" if child else "Counties"
         counts, edges = np.histogram(d["gap"].clip(lo, hi), bins=np.arange(np.floor(lo), np.ceil(hi) + .5, .5),
                                      weights=d["w"] if child else None)
         ui.show(fig, pd.DataFrame({"Gap from": edges[:-1], "Gap to": edges[1:], unit: counts.round()})
-                .loc[lambda t: t[unit] > 0],
-                note="Solid line: no gap. Dashed line: the median. Hatched bars: boys ahead. The long tails are mostly small, noisy counties "
-                     "(see Precision).")
+                .loc[lambda t_: t_[unit] > 0],
+                note="Solid line: no gap. Dashed line: the median. Hatched bars: boys ahead. The long tails are "
+                     "mostly small, noisy counties (see Precision).")
 
     with tabs[1]:
+        st.write("Household income adds a spouse's earnings to one's own, so it mixes two things: how much a person "
+                 "earns, and whether and whom they marry. Comparing the outcomes side by side separates them.")
+        prof = mg.outcome_profile(ui.counties(), RACE)
         fig = go.Figure()
-        for r, sym, col in zip(mg.REGIONS, ["circle", "square", "diamond", "triangle-up"], [GIRLS, BLUE, BOYS, "#da467d"]):
+        for name, color, sym in [("Gap per county", BLUE, "circle"), ("Gap per child", GIRLS, "diamond")]:
+            fig.add_trace(go.Scatter(x=prof[name], y=prof.index, mode="markers", name=name.replace("Gap ", "").capitalize(),
+                                     marker=dict(size=14, color=color, symbol=sym, line=dict(color="white", width=1.5)),
+                                     hovertemplate="%{y}: %{x:+.2f}<extra></extra>"))
+        fig.add_vline(x=0, line=dict(color=INK, width=1))
+        ui.layout(fig, f"{WHO}boys − girls on every outcome", "", 330,
+                  "Gap in points (ranks) or percentage points (rates)")
+        fig.update_yaxes(autorange="reversed", showgrid=False)
+        ui.show(fig, prof.drop(columns="key").reset_index().round(3),
+                note="Ranks and rates are both on a 0–100 scale. For income and employment, below 0 = girls ahead; "
+                     "for incarceration, above 0 = boys incarcerated more; for marriage, below 0 = girls married more "
+                     "often. Each outcome uses the counties where it is published.")
+
+        hvo = mg.household_vs_own(ui.counties(), RACE)
+        cols = ["Own income rank", "Household income rank", "Married in 2015 (%)", "Spouse's own income rank (if married)"]
+        fig = go.Figure()
+        for who, color, pat in [("Boys", BOYS, "/"), ("Girls", GIRLS, "")]:
+            fig.add_trace(go.Bar(x=cols, y=hvo.loc[who, cols], name=f"{WHO}{who.lower()}".capitalize(),
+                                 marker=dict(color=color, pattern=dict(shape=pat, fgcolor="white", fillmode="overlay",
+                                                                       solidity=0.25)),
+                                 text=[f"{v:.0f}" for v in hvo.loc[who, cols]], textposition="outside",
+                                 textfont=dict(color=INK), hovertemplate="%{x}: %{y:.1f}<extra>" + who + "</extra>"))
+        ui.layout(fig, f"Why household and own income tell different stories ({WHO}children, per child)",
+                  "Rank or %", 380)
+        fig.update_layout(barmode="group", yaxis_range=[0, max(75, float(hvo.loc[["Boys", "Girls"], cols].max().max()) + 10)])
+        ui.show(fig, hvo.round(2).rename_axis("").reset_index(),
+                note=f"{hvo.attrs['counties']:,} counties with every estimate for both sexes, weighted by low-income "
+                     "children. The spouse's rank is their own individual income rank, among those married in 2015.")
+        g_own = hvo.loc["Gap: boys − girls", "Own income rank"]
+        g_hh = hvo.loc["Gap: boys − girls", "Household income rank"]
+        st.markdown(
+            f"On their **own earnings**, {WHO}boys rank **{g_own:+.1f}** points relative to girls; on "
+            f"**household income** the gap is **{g_hh:+.1f}**. "
+            + ("The swing comes from marriage: girls are married more often, and their spouses earn far more than "
+               "boys' spouses do, so a household measure credits girls with their partners' pay."
+               if g_own > 0 > g_hh else
+               "Here the two measures point the same way: boys are behind on their own earnings as well, so the "
+               "household gap is not just a matter of marriage."))
+
+        sz = mg.gap_by_size(ui.counties(), race=RACE)
+        fig = go.Figure()
+        for (name, color, dash, sym) in zip(sz.columns, [GIRLS, BOYS, BLUE, ui.PINK], ["solid", "dash", "dot", "dashdot"],
+                                            ["circle", "diamond", "square", "triangle-up"]):
+            fig.add_trace(go.Scatter(x=sz.index.astype(str), y=sz[name], name=name, mode="lines+markers",
+                                     line=dict(color=color, width=2.5, dash=dash), marker=dict(size=9, symbol=sym),
+                                     hovertemplate="%{x}: %{y:+.2f}<extra>" + name + "</extra>"))
+        fig.add_hline(y=0, line=dict(color=INK, width=1))
+        ui.layout(fig, f"{WHO}boys − girls by county size", "Mean gap (each county once)", 400,
+                  "County size: fifths of the low-income child count")
+        fig.update_layout(legend=dict(y=1.14, yanchor="bottom"), margin=dict(t=50))
+        own, emp = sz["Individual income rank"], sz["Employment rate"]
+        ui.show(fig, sz.round(2).rename_axis("County size").reset_index(),
+                note=f"From the smallest to the largest fifth of counties, the own-income gap moves from "
+                     f"{own.iloc[0]:+.1f} to {own.iloc[-1]:+.1f} points and the employment gap from {emp.iloc[0]:+.1f} "
+                     f"to {emp.iloc[-1]:+.1f}: boys do relatively worse on their own earnings in bigger counties, which "
+                     "is where girls' household advantage is largest.")
+
+    with tabs[2]:
+        fig = go.Figure()
+        for r, sym, col in zip(mg.REGIONS, ["circle", "square", "diamond", "triangle-up"], [GIRLS, BLUE, BOYS, ui.PINK]):
             s = G[G["region"] == r]
             fig.add_trace(go.Scatter(
                 x=s["girls"], y=s["boys"], mode="markers", name=r,
@@ -176,38 +315,40 @@ def the_gap() -> None:
         fig.update_xaxes(range=[lo, hi]); fig.update_yaxes(range=[lo, hi], scaleanchor="x")
         ui.show(fig, G[["name", "region", "girls", "boys", "gap", "w"]].rename(columns={
             "name": "County", "region": "Region", "girls": "Girls", "boys": "Boys", "gap": "Gap",
-            "w": "Low-income children"}).round(2),
+            "w": "Low-income children (2000)"}).round(2),
             note=f"Correlation between boys and girls across counties: {G['boys'].corr(G['girls']):.2f}. "
-                 "Places that are good for one are good for the other; the gap is a shift on top of that. "
+                 "Places that are good for one tend to be good for the other; the gap is a shift on top of that. "
                  "Marker shape shows the region.")
 
-    with tabs[2]:
-        st.write("Counties split by their number of low-income children. Within each group, every county counts once.")
+    with tabs[3]:
+        st.write("Counties split by their number of children with below-median-income parents. Within each group, "
+                 "every county counts once.")
         tab = mg.size_table(G, outcome=OUTCOME)
         d = G[G["w"].notna()].assign(size=lambda x: mg.analysis.size_groups(x))
         ci = d.groupby("size", observed=True)["gap"].agg(["mean", "sem"])
         fig = go.Figure(go.Bar(
-            x=tab.index.astype(str), y=tab["mean_gap"], marker=dict(color=[GIRLS, BLUE, BOYS],
-                                                                    pattern=dict(shape=["", "/", "."], fgcolor="white")),
+            x=[f"{k}<br><b>{v:+.2f}</b>" for k, v in zip(tab.index.astype(str), tab["mean_gap"])], y=tab["mean_gap"],
+            marker=dict(color=[GIRLS, BLUE, BOYS],
+                                                                    pattern=dict(shape=["", "/", "."], fgcolor="white", fillmode="overlay", solidity=0.25)),
             error_y=dict(type="data", array=1.96 * ci["sem"], color=INK, thickness=1.5, width=6),
-            text=[f"{v:+.2f}" for v in tab["mean_gap"]], textposition="outside", textfont=dict(color=INK),
-            hovertemplate="%{x}: %{y:+.2f}<extra></extra>"))
-        ui.layout(fig, f"Average {WHO.lower()}gap by county size", f"Mean gap ({UNIT})", 380)
+            hovertemplate="%{y:+.2f}<extra></extra>"))
+        ui.layout(fig, f"Average {WHO}gap in {SHORT} by county size", f"Mean gap ({UNIT})", 380)
         ui.show(fig, tab.reset_index().rename(columns={
             "size": "County size", "counties": "Counties", "median_children": "Median children",
             "mean_gap": "Mean gap", "median_gap": "Median gap", "sd_gap": "SD of gap",
-            "share_girls_ahead": "Share where girls do better"}).round(3),
+            "share_girls_ahead": f"Share where {ui.ahead_words(OUTCOME)}"}).round(3),
             note="Bars show 95% confidence intervals. Bars are also patterned so groups differ by more than colour.")
         st.dataframe(mg.summary_table(G).round(2).rename_axis("Statistic"), width="stretch")
         st.caption("Per county: every county counts once (the typical place). Per child: counties weighted by their "
                    "low-income children (where the typical child grew up). The two differ because the biggest "
                    "counties have the biggest gaps.")
 
-    with tabs[3]:
+    with tabs[4]:
         rg = mg.race_gaps(ui.counties(), OUTCOME)
         fig = go.Figure()
         for name, col, sym in [("Mean gap (per county)", BLUE, "circle"), ("Mean gap (per child)", GIRLS, "diamond")]:
-            fig.add_trace(go.Scatter(x=rg[name], y=rg.index, mode="markers", name=name.replace("Mean gap ", "").strip("()").capitalize(),
+            fig.add_trace(go.Scatter(x=rg[name], y=rg.index, mode="markers",
+                                     name=name.replace("Mean gap ", "").strip("()").capitalize(),
                                      marker=dict(size=14, color=col, symbol=sym, line=dict(color="white", width=1.5)),
                                      hovertemplate="%{y}: %{x:+.2f}<extra></extra>"))
         fig.add_vline(x=0, line=dict(color=INK, width=1))
@@ -217,21 +358,19 @@ def the_gap() -> None:
                 note="Each race is measured on the counties where both its boys' and girls' estimates are published, "
                      "so the sets of counties differ.")
 
-    with tabs[4]:
-        st.write("Is the average gap more than chance? These tests treat each county as one observation.")
-        t = mg.mean_gap_tests(G)
+    with tabs[5]:
+        st.write("Is the average gap more than chance? Each county contributes both a boys' and a girls' estimate, so "
+                 "the paired test is the right one.")
         rows = pd.DataFrame([
             ("Mean, boys", f"{t['mean_boys']:.2f}"), ("Mean, girls", f"{t['mean_girls']:.2f}"),
             ("Mean gap (per county), 95% CI", f"{t['mean_gap']:+.2f} [{t['gap_lo']:+.2f}, {t['gap_hi']:+.2f}]"),
             ("Mean gap (per child), 95% CI", f"{t['wmean_gap']:+.2f} [{t['wgap_lo']:+.2f}, {t['wgap_hi']:+.2f}]"),
             ("Paired t-test (same county)", f"t = {t['paired_t']:.1f}, p = {t['paired_p']:.1e}"),
-            ("Welch t-test (two samples)", f"t = {t['welch_t']:.1f}, p = {t['welch_p']:.1e}"),
-            ("F-test, equal variances", f"F = {t['f']:.2f}, p = {t['f_p']:.2f}"),
             ("Correlation, boys and girls", f"{t['corr']:.2f}"),
         ], columns=["Statistic", "Value"])
         st.dataframe(rows, hide_index=True, width="stretch")
-        st.caption("The paired test is the right one: each county contributes both a boys' and a girls' estimate. "
-                   "The tests describe counties, not children, and take each county's estimate as given.")
+        st.caption("The tests describe counties, not children, and take each county's estimate as given. The per-child "
+                   "interval weights counties by their low-income children and uses robust (HC1) standard errors.")
 
 
 # ═══ 3. Precision ═══════════════════════════════════════════════════════════════════════════════════
@@ -242,6 +381,10 @@ def precision() -> None:
     ui.page_title("How precisely do we know each county's gap?",
                   "Every Atlas number is an estimate from a finite number of children. The gap's standard error "
                   "combines the boys' and girls' errors: SE = √(SE²boys + SE²girls); 95% CI = gap ± 1.96 × SE.")
+    p_tab = mg.precision_table(G)
+    ui.takeaway(f"Big counties' gaps are known to within about ±{p_tab.iloc[-1]['median_ci_width'] / 2:.1f} {UNIT}; "
+                f"the smallest counties' to within ±{p_tab.iloc[0]['median_ci_width'] / 2:.1f}, so "
+                f"{p_tab.iloc[0]['noise_share']:.0%} of their spread is noise. Rank counties on the adjusted gap.")
     tabs = st.tabs(["Compare counties", "Small counties are noisy", "Rankings: raw vs. adjusted"])
 
     with tabs[0]:
@@ -272,7 +415,7 @@ def precision() -> None:
             ui.show(fig, d[["name", "boys", "girls", "gap", "gap_se", "ci_low", "ci_high", "gap_adj", "w"]].rename(
                 columns={"name": "County", "boys": "Boys", "girls": "Girls", "gap": "Gap", "gap_se": "SE",
                          "ci_low": "95% CI low", "ci_high": "95% CI high", "gap_adj": "Adjusted gap",
-                         "w": "Low-income children"}).round(2))
+                         "w": "Low-income children (2000)"}).round(2))
 
         st.markdown('<h2 class="chart-title">Do two counties really differ?</h2>', unsafe_allow_html=True)
         a, b = st.columns(2)
@@ -290,7 +433,7 @@ def precision() -> None:
                         f"95% CI {r['lo']:+.2f} to {r['hi']:+.2f}; z = {r['z']:.2f}, p = {r['p']:.3f}). {verdict}")
 
     with tabs[1]:
-        p = mg.precision_table(G)
+        p = p_tab
         d = G[G["w"].notna()].assign(size=lambda x: mg.analysis.size_groups(x, "quintiles"))
         med = d.groupby("size", observed=True).agg(x=("w", "median"), y=("gap_se", "median"))
         fig = go.Figure()
@@ -321,15 +464,19 @@ def precision() -> None:
         a, b = st.columns(2)
         cols = ["name", "gap", "gap_se", "gap_adj", "w"]
         ren = {"name": "County", "gap": "Raw gap", "gap_se": "SE", "gap_adj": "Adjusted gap", "w": "Children"}
-        side = (lambda d, c: d.nsmallest(n, c)) if OUTCOME == "kfr" else (lambda d, c: d.nlargest(n, c))
-        a.markdown(f'<h2 class="chart-title">Girls furthest ahead, by raw gap</h2>', unsafe_allow_html=True)
+        def side(d, c):
+            return d.assign(_k=mg.favour_key(d[c], OUTCOME)).nsmallest(n, "_k")
+        a.markdown(f'<h2 class="chart-title">{FAV}, by raw gap</h2>', unsafe_allow_html=True)
         a.dataframe(side(G, "gap")[cols].rename(columns=ren).round(2), hide_index=True, width="stretch")
-        b.markdown(f'<h2 class="chart-title">Girls furthest ahead, adjusted</h2>', unsafe_allow_html=True)
+        b.markdown(f'<h2 class="chart-title">{FAV}, adjusted</h2>', unsafe_allow_html=True)
         b.dataframe(side(G, "gap_adj")[cols].rename(columns=ren).round(2), hide_index=True, width="stretch")
         info = mg.shrink(mg.gap_frame(ui.counties(), RACE, OUTCOME))[1]
-        st.caption(f"Adjusted gap = national mean + reliability × (raw − mean), with reliability = signal variance ÷ "
-                   f"(signal variance + SE²). Of the total spread across counties (SD {info['total_sd']:.2f}), the "
-                   f"part that is real signal has SD {info['signal_sd']:.2f}.")
+        st.caption(f"Adjusted gap = size-group mean + reliability × (raw − size-group mean), with reliability = "
+                   f"signal variance ÷ (signal variance + SE²). Size-group means run from "
+                   f"{info['priors'].iloc[0]:+.2f} (smallest fifth) to {info['priors'].iloc[-1]:+.2f} (largest): "
+                   f"shrinking toward them, rather than one national mean, avoids pulling small counties toward the "
+                   f"big-county gap. Of the total spread across counties (SD {info['total_sd']:.2f}), the part that "
+                   f"is real signal has SD {info['signal_sd']:.2f}.")
 
 
 # ═══ 4. The 2020 shock ══════════════════════════════════════════════════════════════════════════════
@@ -345,11 +492,17 @@ def shock() -> None:
                   "dollar amount, so it compares changes, not spending levels.")
     a, b, c = st.columns(3)
     by = a.selectbox("Group counties by", list(mg.GROUPINGS), format_func=lambda k: mg.GROUPINGS[k][0], key="shock_by",
-                     help="Terciles are cut on all counties in the sample, before any firm coverage.")
+                     help="Terciles are cut on all counties in the sample, before any firm coverage. Gap terciles run "
+                          "from most to least in girls' favour.")
     series = b.selectbox("Measure", list(SERIES), format_func=lambda k: SERIES[k][0], key="shock_series")
-    weighted = c.toggle("Weight by population", value=True, key="shock_w",
-                        help="On: the change for the average person. Off: the average county.")
-    gg = mg.add_groups(G, by)
+    with c:
+        weighted = st.toggle("Weight by population", value=True, key="shock_w",
+                             help="On: the change for the average person. Off: the average county.")
+        adjusted = st.toggle("Cut gap terciles on the adjusted gap", value=True, key="shock_adj",
+                             disabled=by != "gap",
+                             help="On: terciles of the reliability-adjusted gap, so the extreme thirds are not filled "
+                                  "with small counties whose raw gaps are noise. Off: terciles of the raw gap.")
+    gg = mg.add_groups(G, by, OUTCOME, adjusted)
     labels = list(gg["group"].cat.categories)
     col = SERIES[series][1]
     tab = mg.shock_table(gg, weighted)
@@ -360,6 +513,11 @@ def shock() -> None:
         n = int(gg.loc[(gg["group"] == lab), col].notna().sum())
         cc.metric(f"{lab}: April 2020", f"{tab.loc[lab, metric_col]:+.1f}%", help=f"{n:,} counties with data.")
 
+    if by == "gap":
+        first, last = tab.loc[labels[0], metric_col], tab.loc[labels[-1], metric_col]
+        ui.takeaway(f"{SERIES[series][0].split(' (')[0]} fell {abs(first):.0f}% in the counties most in girls' favour "
+                    f"and {abs(last):.0f}% in the least. A real difference, but those counties were also bigger, "
+                    "richer and denser before 2020, and that explains it (see the Regression lab).")
     tabs = st.tabs(["Week by week", "April 2020 by county", "Who the data can see"])
     with tabs[0]:
         w = mg.weekly_by_group(ui.weekly(), gg, series, weighted)
@@ -386,26 +544,27 @@ def shock() -> None:
         fig = go.Figure()
         for lab, color, sym in zip(labels, GROUP_COLORS, GROUP_SYMBOLS):
             s = d[d["group"] == lab]
-            fig.add_trace(go.Scatter(x=s["gap"], y=s[col], mode="markers", name=lab,
+            fig.add_trace(go.Scatter(x=s["gap_adj"], y=s[col], mode="markers", name=lab,
                                      marker=dict(size=np.clip(np.sqrt(s["county_pop2019"]) / 60, 3, 22), color=color,
                                                  symbol=sym, opacity=.5, line=dict(color="white", width=.5)),
                                      customdata=s["name"],
-                                     hovertemplate="%{customdata}<br>Gap %{x:+.2f}, April %{y:+.1f}%<extra></extra>"))
-        bins = d.assign(b=pd.qcut(d["gap"], 20, duplicates="drop")).groupby("b", observed=True).agg(
-            x=("gap", "mean"), y=(col, "mean"))
+                                     hovertemplate="%{customdata}<br>Adjusted gap %{x:+.2f}, April %{y:+.1f}%<extra></extra>"))
+        bins = d.assign(b=pd.qcut(d["gap_adj"], 20, duplicates="drop")).groupby("b", observed=True).agg(
+            x=("gap_adj", "mean"), y=(col, "mean"))
         fig.add_trace(go.Scatter(x=bins["x"], y=bins["y"], mode="lines+markers", name="Average of 20 equal-size bins",
                                  line=dict(color=INK, width=2), marker=dict(size=7, color=INK)))
         fig.add_hline(y=0, line=dict(color=MUTED, width=1))
         ui.layout(fig, f"Each county's gap and its April 2020 {SERIES[series][0].split(' (')[0].lower()}",
-                  "% change vs. January 2020", 480, GAP_AXIS)
-        ui.show(fig, d[["name", "group", "gap", col, "county_pop2019"]].rename(columns={
-            "name": "County", "group": "Group", "gap": "Gap", col: "April 2020 change (%)",
+                  "% change vs. January 2020", 480, "Reliability-adjusted " + GAP_AXIS[0].lower() + GAP_AXIS[1:])
+        ui.show(fig, d[["name", "group", "gap", "gap_adj", col, "county_pop2019"]].rename(columns={
+            "name": "County", "group": "Group", "gap": "Gap", "gap_adj": "Adjusted gap", col: "April 2020 change (%)",
             "county_pop2019": "Population 2019"}).round(2),
-            note=f"Correlation across counties: {d['gap'].corr(d[col]):.2f}. Dot size = 2019 population.")
+            note=f"Correlation across counties: {d['gap_adj'].corr(d[col]):.2f} (raw gap: {d['gap'].corr(d[col]):.2f}). "
+                 "Dot size = 2019 population.")
         an = mg.anova(gg, col)
         st.markdown(f"Unweighted group means {', '.join(f'{m:+.1f}%' for m in an['means'])} "
                     f"(one-way ANOVA F = {an['F']:.1f}, p = {an['p']:.1e}). The groups differ, but the link is weak "
-                    "and, as the Regression lab shows, much of it is county size.")
+                    "and, as the Regression lab shows, pre-2020 county traits explain it.")
         st.dataframe(tab.round(1), width="stretch")
 
     with tabs[2]:
@@ -420,7 +579,7 @@ def shock() -> None:
         fig = go.Figure()
         for name, color, pat in [("Card data: share of children", GIRLS, ""), ("Small-business data: share of children", BOYS, "/")]:
             fig.add_trace(go.Bar(x=cg.index.astype(str), y=100 * cg[name], name=name.split(":")[0],
-                                 marker=dict(color=color, pattern=dict(shape=pat, fgcolor="white")),
+                                 marker=dict(color=color, pattern=dict(shape=pat, fgcolor="white", fillmode="overlay", solidity=0.25)),
                                  text=[f"{v:.0f}%" for v in 100 * cg[name]], textposition="outside",
                                  textfont=dict(color=INK), hovertemplate="%{x}: %{y:.0f}%<extra></extra>"))
         ui.layout(fig, "Share of each group's low-income children living in counties the data cover",
@@ -492,72 +651,119 @@ def visibility() -> None:
 
 # ═══ 6. Regression lab ══════════════════════════════════════════════════════════════════════════════
 def regression() -> None:
-    ui.page_title("Regression lab: is the 2020 link anything more than county size?",
-                  "Outcome: the county's boys-minus-girls gap. Main regressor: the April 2020 change. Add controls and "
-                  "change the standard errors to see how much of the slope survives.")
-    a, b, c = st.columns([1.3, 1, 1])
-    xvar = a.selectbox("Main regressor", ["spend_apr", "revenue_apr"], format_func=X_LABELS.get,
-        key="reg_x")
-    se = b.radio("Standard errors", ["HC1", "cluster"], format_func={"HC1": "Robust (HC1)",
+    ui.page_title("Regression lab: is the 2020 link anything more than what places were already like?",
+                  f"Outcome: the county's boys-minus-girls gap in {WHO}{SHORT}. Main regressor: the April 2020 "
+                  "change. Add pre-2020 controls, change the weighting and standard errors, and see how much of the "
+                  "slope survives.")
+    a, b, c = st.columns([1.3, 1, 1.2])
+    xvar = a.selectbox("Main regressor", ["spend_apr", "revenue_apr"], format_func=X_LABELS.get, key="reg_x")
+    se = b.radio("Standard errors", ["cluster", "HC1"], format_func={"HC1": "Robust (HC1)",
                                                                      "cluster": "Clustered by state"}.get,
                  key="reg_se", help="Clustering allows counties in the same state to share shocks.")
-    weighted = c.toggle("Weight by population", value=False, key="reg_w")
-    chosen = st.multiselect("Controls for your model", list(mg.CONTROLS), default=["log_pop", "region", "pooled_rank"],
+    weights = c.selectbox("Weighting", list(mg.WEIGHTS), format_func=mg.WEIGHTS.get, key="reg_weights",
+                          help="Precision weights count each county by how exactly its gap is measured (1 / SE²), "
+                               "so noisy small counties count less.")
+    chosen = st.multiselect("Controls for your model", list(mg.CONTROLS), default=list(mg.BASE_CONTROLS),
                             format_func=lambda k: mg.CONTROLS[k][0], key="reg_controls")
+    fe = st.toggle("Add state fixed effects to your model", value=False, key="reg_fe",
+                   help="Compares counties only with others in the same state.")
     d = mg.regression_sample(G, xvar)
     if len(d) < 30:
         st.warning("Too few counties have this regressor for this group. Try card spending or all races.")
         return
-    specs = {"(1) No controls": (), "(2) + size, region, mobility": ("log_pop", "region", "pooled_rank"),
-             "(3) + boys' incarceration": ("log_pop", "region", "pooled_rank", "jail_boys"),
-             "Your model": tuple(chosen)}
-    rows = {k: mg.coef_row(mg.regress(d, v, xvar, se, weighted), xvar) for k, v in specs.items()}
+    specs = {"(1) No controls": ((), False), "(2) + size, region, mobility": (mg.BASE_CONTROLS, False),
+             "(3) + income, density, poverty, college": (mg.FULL_CONTROLS, False),
+             "(4) + state fixed effects": (mg.FULL_CONTROLS, True), "Your model": (tuple(chosen), fe)}
+    rows = {k: mg.coef_row(mg.regress(d, v, xvar, se, weights, f), xvar) for k, (v, f) in specs.items()}
     res = pd.DataFrame(rows).T
+    sd_gap = d["gap"].std()
+    base, full, mine = res.iloc[0], res.iloc[2], res.loc["Your model"]
+    ui.takeaway(
+        f"Without controls, a 10-point smaller April 2020 drop goes with a gap {10 * base['Slope']:+.2f} {UNIT}. "
+        f"Holding fixed what counties were already like before 2020, it is <strong>{10 * full['Slope']:+.2f}</strong> "
+        f"(95% CI {10 * full['95% CI low']:+.2f} to {10 * full['95% CI high']:+.2f}): "
+        + ("the link is explained by pre-2020 differences between places." if full["p-value"] > .05 else
+           "some link remains, but it describes places, not an effect of 2020."))
+
     fig = go.Figure(go.Scatter(
         x=10 * res["Slope"], y=res.index, mode="markers",
         error_x=dict(type="data", symmetric=False, array=10 * (res["95% CI high"] - res["Slope"]),
                      arrayminus=10 * (res["Slope"] - res["95% CI low"]), color=GIRLS, thickness=2, width=6),
-        marker=dict(size=13, symbol=["circle", "square", "diamond", "star"], color=[GIRLS, BLUE, BOYS, ui.ACCENT]),
+        marker=dict(size=13, symbol=["circle", "square", "diamond", "triangle-up", "star"],
+                    color=[GIRLS, BLUE, BOYS, ui.PINK, ui.ACCENT]),
         hovertemplate="%{y}: %{x:+.3f}<extra></extra>"))
     fig.add_vline(x=0, line=dict(color=INK, width=1))
-    ui.layout(fig, f"Change in the gap for a 10-point smaller April 2020 drop ({UNIT})", "", 330,
+    ui.layout(fig, f"Change in the gap for a 10-point smaller April 2020 drop ({UNIT})", "", 360,
               "Slope × 10, with 95% confidence interval")
     fig.update_yaxes(autorange="reversed", showgrid=False)
     ui.show(fig, res.reset_index().rename(columns={"index": "Model"}).round(4),
-            note=f"{len(d):,} counties with data, the same in every model. Marker shape identifies the model.")
-    base, full = res.iloc[0], res.loc["Your model"]
-    st.markdown(f"Without controls, a 10-point smaller drop goes with a gap **{10 * base['Slope']:+.2f}** {UNIT} "
-                f"(R² {base['R²']:.3f}). In your model it is **{10 * full['Slope']:+.2f}** (95% CI "
-                f"{10 * full['95% CI low']:+.2f} to {10 * full['95% CI high']:+.2f}, R² {full['R²']:.3f}).")
-    tabs = st.tabs(["Your model's coefficients", "Balance", "Why this is not causal"])
+            note=f"{len(d):,} counties with data and every control, the same in every model. "
+                 f"{mg.WEIGHTS[weights]}; {'state-clustered' if se == 'cluster' else 'robust (HC1)'} standard errors. "
+                 "Marker shape identifies the model.")
+    st.markdown(f"**In plain terms:** in your model, comparing two otherwise similar counties whose April 2020 "
+                f"{'spending' if xvar == 'spend_apr' else 'revenue'} fell 10 points apart, the gap differs by "
+                f"**{abs(10 * mine['Slope']):.2f}** {UNIT}, which is {abs(10 * mine['Slope']) / sd_gap:.0%} of the "
+                f"typical spread between counties (SD {sd_gap:.2f}). The 2020 change explains "
+                f"{base['R²']:.1%} of the variation in the gap on its own.")
+
+    tabs = st.tabs(["Robustness", "Your model's coefficients", "Balance", "Why this is not causal"])
     with tabs[0]:
-        fit = mg.regress(d, tuple(chosen), xvar, se, weighted)
-        coef = pd.DataFrame({"Coefficient": fit.params, "SE": fit.bse, "p-value": fit.pvalues}).round(4)
-        coef.index = [TERM_LABELS.get(t, t.replace("C(region)[T.", "Region: ").rstrip("]")) for t in coef.index]
-        st.dataframe(coef.rename_axis("Term"), width="stretch")
-        st.caption(f"Correlations: {X_LABELS[xvar].lower()} with log population {d[xvar].corr(d['log_pop']):+.2f}; gap with log "
-                   f"population {d['gap'].corr(d['log_pop']):+.2f}. Size is a common cause of both.")
+        rt = mg.robustness_table(d, xvar)
+        fig = go.Figure()
+        order = list(dict.fromkeys(rt["Controls"]))
+        for (wlabel, part), color, sym, off in zip(rt.groupby("Weighting", sort=False), [GIRLS, BLUE, BOYS],
+                                                   ["circle", "square", "diamond"], [-.22, 0, .22]):
+            y = [order.index(cn) + off for cn in part["Controls"]]
+            fig.add_trace(go.Scatter(
+                x=10 * part["Slope"], y=y, mode="markers", name=wlabel,
+                error_x=dict(type="data", symmetric=False, array=10 * (part["95% CI high"] - part["Slope"]),
+                             arrayminus=10 * (part["Slope"] - part["95% CI low"]), color=color, thickness=2, width=4),
+                marker=dict(size=11, color=color, symbol=sym), customdata=part["Controls"],
+                hovertemplate="%{customdata}: %{x:+.3f}<extra>" + wlabel + "</extra>"))
+        fig.add_vline(x=0, line=dict(color=INK, width=1))
+        ui.layout(fig, "The same slope under every weighting and set of controls", "", 400,
+                  "Slope × 10, with 95% confidence interval (state-clustered)")
+        fig.update_yaxes(tickvals=list(range(len(order))), ticktext=order, autorange="reversed", showgrid=False)
+        ui.show(fig, rt.round(4),
+                note="Weighting changes how big the raw link looks; the pre-2020 controls remove it under all three. "
+                     "Income, density, poverty and college education are from the Atlas county covariates (2010–16).")
     with tabs[1]:
+        fit = mg.regress(d, tuple(chosen), xvar, se, weights, fe)
+        coef = pd.DataFrame({"Coefficient": fit.params, "SE": fit.bse, "p-value": fit.pvalues}).round(4)
+        coef = coef[~coef.index.str.startswith("C(state)")]
+        coef.index = [TERM_LABELS.get(t_, t_.replace("C(region)[T.", "Region: ").rstrip("]")) for t_ in coef.index]
+        st.dataframe(coef.rename_axis("Term"), width="stretch")
+        st.caption(("State fixed effects are included but not shown. " if fe else "")
+                   + (f"Region coefficients are relative to the Midwest. " if "region" in chosen and not fe else "")
+                   + f"Correlations: {X_LABELS[xvar].lower()} with log median income {d[xvar].corr(d['log_income']):+.2f}, "
+                   f"with log population {d[xvar].corr(d['log_pop']):+.2f}; gap with log median income "
+                   f"{d['gap'].corr(d['log_income']):+.2f}, with log population {d['gap'].corr(d['log_pop']):+.2f}.")
+    with tabs[2]:
         st.write("If the 2020 drop were as good as random, counties with bigger and smaller drops would look alike on "
                  "traits fixed long before 2020. Standardized differences above about 0.1 signal imbalance.")
         bt = mg.balance_table(d, xvar)
         bt["Balanced?"] = np.where(bt["Std. difference"].abs() < 0.1, "Yes", "No")
         st.dataframe(bt.round(3).rename_axis("Pre-2020 trait"), width="stretch")
-    with tabs[2]:
+        st.caption("Counties with bigger drops were larger, richer, denser and more college-educated, all before 2020. "
+                   "That is why controlling for those traits removes the link.")
+    with tabs[3]:
         st.markdown(
-            "- **Timing:** the gap describes children born 1978–83, measured in 2014–15. A shock in April 2020 "
-            "cannot have caused it; any slope means the 2020 drop is standing in for lasting traits of a place.\n"
-            "- **Confounders:** county size and density (bigger lockdown drops *and* bigger gaps), region, industry "
-            "mix, and local labor markets that shape boys' outcomes.\n"
-            "- **Measurement:** income rank is *household* income, so marriage and partners' earnings feed the gap.\n"
-            "- **Selection:** the regression only sees counties the firm covers, which are larger than the rest.\n\n"
+            f"- **Timing:** the gap describes children born 1978–83, measured {ui.OUTCOME_WHEN[OUTCOME]}. A shock in "
+            "April 2020 cannot have caused it; any slope means the 2020 drop is standing in for lasting traits of a "
+            "place.\n"
+            "- **Confounders:** income, density and education (bigger lockdown drops *and* bigger gaps), region, "
+            "industry mix, and local labour markets that shape boys' outcomes.\n"
+            + ("- **Measurement:** household income includes a spouse's earnings, so marriage feeds the gap; compare "
+               "own income in the sidebar.\n" if OUTCOME == "kfr" else "")
+            + "- **Selection:** the regression only sees counties the firm covers, which are larger than the rest.\n\n"
             "A credible causal design is described in the Policy memo: a lottery for an oversubscribed program with "
             "a phased rollout, or the movers design for the effect of places.")
 
 
 # ═══ 7. County explorer ═════════════════════════════════════════════════════════════════════════════
 def explorer() -> None:
-    ui.page_title("County explorer", "Everything this analysis knows about one county. Type to search.")
+    ui.page_title("County explorer", "Everything this analysis knows about one county, and how it compares. "
+                                     "Type to search.")
     allc = ui.counties()
     names = (allc["countyname"] + ", " + allc["stateabbrev"]).set_axis(allc["countyfips"]).sort_values()
     fips = st.selectbox("County", list(names.index), index=list(names.index).index(24033), format_func=names.get,
@@ -567,26 +773,71 @@ def explorer() -> None:
     st.markdown(f'<h2 class="section">{names[fips]}</h2>', unsafe_allow_html=True)
     st.caption(f"{row['statename']} · {row['region']} · commuting zone {row['czname']} · "
                f"{row['county_pop2019']:,.0f} residents (2019) · "
-               f"{row['pooled_pooled_count']:,.0f} children below the median parent income")
+               f"{row['pooled_pooled_count']:,.0f} children with below-median-income parents (2000 Census)")
     if fips in g.index:
         r = g.loc[fips]
-        pct = (G["gap"] < r["gap"]).mean()
+        key = mg.favour_key(G["gap_adj"], OUTCOME)
+        mine = mg.favour_key(pd.Series([r["gap_adj"]]), OUTCOME).iloc[0]
+        rank = int((key < mine).sum()) + 1
+        more_fav = (key > mine).mean()
         k = st.columns(4)
         k[0].metric(f"{WHO}boys' {SHORT}".capitalize(), f"{r['boys']:.1f}")
         k[1].metric(f"{WHO}girls' {SHORT}".capitalize(), f"{r['girls']:.1f}")
-        k[2].metric("Gap (95% CI)", ui.fmt_gap(r["gap"], OUTCOME), help=f"95% CI {r['ci_low']:+.2f} to {r['ci_high']:+.2f}")
+        k[2].metric("Gap: boys − girls", ui.fmt_gap(r["gap"], OUTCOME),
+                    help=f"95% CI {r['ci_low']:+.2f} to {r['ci_high']:+.2f}")
         k[3].metric("Reliability-adjusted gap", ui.fmt_gap(r["gap_adj"], OUTCOME),
-                    help=f"Reliability {r['reliability']:.2f}: share of this county's estimate that is trusted.")
-        st.markdown(f"This gap is lower than in **{pct:.0%}** of counties. Its 95% confidence interval runs from "
-                    f"{r['ci_low']:+.2f} to {r['ci_high']:+.2f} {UNIT}"
-                    + (" and excludes zero." if (r["ci_low"] > 0 or r["ci_high"] < 0) else ", which includes zero."))
+                    help=f"Reliability {r['reliability']:.2f}: the weight this county's own estimate gets; the rest "
+                         f"comes from the average for counties of its size ({r['prior']:+.2f}).")
+        excl = r["ci_low"] > 0 or r["ci_high"] < 0
+        if OUTCOME == "married":
+            where = (f"Ranked by the reliability-adjusted gap, it is **{rank:,} of {len(G):,}** counties for how far "
+                     f"girls' marriage rate exceeds boys' (1 = furthest).")
+        else:
+            where = (f"Ranked by the reliability-adjusted gap, it is **{rank:,} of {len(G):,}** counties for girls' "
+                     f"advantage (1 = most in girls' favour): more in girls' favour than **{more_fav:.{1 if min(more_fav, 1 - more_fav) < .01 else 0}%}** of counties.")
+        st.markdown(f"{where} The raw gap's 95% confidence interval runs from {r['ci_low']:+.2f} to "
+                    f"{r['ci_high']:+.2f} {UNIT}" + (" and excludes zero." if excl else ", which includes zero."))
+
+        fig = go.Figure()
+        fig.add_trace(go.Histogram(x=G["gap_adj"], xbins=dict(size=0.25), name="All counties",
+                                   marker=dict(color="#cfc8de", line=dict(color="white", width=.5)),
+                                   hovertemplate="Adjusted gap %{x}<br>%{y} counties<extra></extra>"))
+        fig.add_vline(x=0, line=dict(color=INK, width=1))
+        fig.add_vline(x=r["gap_adj"], line=dict(color=GIRLS, width=3))
+        fig.add_annotation(x=r["gap_adj"], y=1, yref="paper", text=names[fips], showarrow=False, yanchor="bottom",
+                           font=dict(color=GIRLS, size=13), bgcolor="white")
+        lo, hi = np.nanpercentile(G["gap_adj"], [0.5, 99.5])
+        ui.layout(fig, f"Where {names[fips]} sits among all counties (reliability-adjusted {WHO}gap)",
+                  "Counties", 260, GAP_AXIS)
+        fig.update_xaxes(range=[min(lo, r["gap_adj"] - 0.5), max(hi, r["gap_adj"] + 0.5)])
+        fig.update_layout(showlegend=False, margin=dict(t=40))
+        ui.show(fig, None, note="Grey bars: every county's adjusted gap. Purple line: this county.")
+
+        peers = G[G["w"].notna() & (G["countyfips"] != fips)].copy()
+        if pd.notna(r["w"]):
+            peers["dist"] = (np.log(peers["w"]) - np.log(r["w"])).abs()
+            peers = peers.nsmallest(8, "dist")
+            st.markdown('<h2 class="chart-title">Counties of a similar size</h2>', unsafe_allow_html=True)
+            show = pd.concat([G[G["countyfips"] == fips], peers])[["name", "w", "gap", "gap_se", "gap_adj"]]
+            show["w"] = show["w"].round()
+            st.dataframe(show.rename(columns={"name": "County", "w": "Low-income children (2000)", "gap": "Gap",
+                                              "gap_se": "SE", "gap_adj": "Adjusted gap"}).round(2),
+                         hide_index=True, width="stretch")
+            st.caption("The eight counties closest in number of low-income children; the first row is this county.")
     else:
-        st.info(f"The Atlas withholds the {WHO.lower()}boys' or girls' estimate for this county, so it has no gap for "
+        st.info(f"The Atlas withholds the {WHO}boys' or girls' estimate for this county, so it has no gap for "
                 "this group. Try another race in the sidebar.")
 
     a, b = st.columns(2)
     with a:
-        st.markdown('<h2 class="chart-title">By race</h2>', unsafe_allow_html=True)
+        st.markdown('<h2 class="chart-title">Every outcome, all races</h2>', unsafe_allow_html=True)
+        rows = []
+        for o, lab in mg.OUTCOME_VARS.items():
+            bm, gf = row[f"{o}_pooled_male_p25"], row[f"{o}_pooled_female_p25"]
+            rows.append({"Outcome": lab, "Boys": bm, "Girls": gf,
+                         "Gap": bm - gf if pd.notna(bm) and pd.notna(gf) else np.nan})
+        st.dataframe(pd.DataFrame(rows).round(2), hide_index=True, width="stretch")
+        st.markdown(f'<h2 class="chart-title">{SHORT.capitalize()} by race</h2>', unsafe_allow_html=True)
         rows = []
         for rc, lab in mg.RACES.items():
             bm, gf = row[f"{OUTCOME}_{rc}_male_p25"], row[f"{OUTCOME}_{rc}_female_p25"]
@@ -602,23 +853,33 @@ def explorer() -> None:
                                              mg.wmean(allc["revenue_apr"], allc["county_pop2019"]),
                                              mg.wmean(allc["merchants_apr"], allc["county_pop2019"])]}).round(1),
             hide_index=True, width="stretch")
-        st.caption("Blank = the firm masks this county (too little activity to publish).")
+        st.caption("% change vs. January 2020. Blank = the firm masks this county (too little activity to publish).")
+        st.markdown('<h2 class="chart-title">Before 2020</h2>', unsafe_allow_html=True)
+        st.dataframe(pd.DataFrame({
+            "Trait": ["Median household income, 2016", "People per square mile, 2010", "Poverty rate, 2010",
+                      "Adults with a college degree, 2010"],
+            "This county": [f"${row['med_hhinc2016']:,.0f}", f"{row['popdensity2010']:,.0f}",
+                            f"{100 * row['poor_share2010']:.1f}%", f"{100 * row['frac_coll_plus2010']:.1f}%"],
+            "Median county": [f"${allc['med_hhinc2016'].median():,.0f}", f"{allc['popdensity2010'].median():,.0f}",
+                              f"{100 * allc['poor_share2010'].median():.1f}%",
+                              f"{100 * allc['frac_coll_plus2010'].median():.1f}%"]}),
+            hide_index=True, width="stretch")
 
     wk = ui.weekly()
-    mine = wk[wk["countyfips"] == fips].dropna(subset=["spend"])
-    if len(mine):
+    mine_wk = wk[wk["countyfips"] == fips].dropna(subset=["spend"])
+    if len(mine_wk):
         nat = wk.merge(allc[["countyfips", "county_pop2019"]], on="countyfips").dropna(subset=["spend"])
         nat = nat.assign(wx=nat["spend"] * nat["county_pop2019"]).groupby("week")[["wx", "county_pop2019"]].sum()
         nat = (nat["wx"] / nat["county_pop2019"]).rename("spend").reset_index()
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=nat["week"], y=nat["spend"], name="All covered counties", mode="lines",
                                  line=dict(color=MUTED, width=2, dash="dash")))
-        fig.add_trace(go.Scatter(x=mine["week"], y=mine["spend"], name=names[fips], mode="lines",
+        fig.add_trace(go.Scatter(x=mine_wk["week"], y=mine_wk["spend"], name=names[fips], mode="lines",
                                  line=dict(color=GIRLS, width=3)))
         fig.add_hline(y=0, line=dict(color=INK, width=1))
         ui.layout(fig, f"Card spending in {names[fips]}, 2020–21", "% change vs. January 2020", 380)
         fig.update_layout(hovermode="x unified")
-        out = mine[["week", "spend"]].merge(nat, on="week", suffixes=("", "_all"))
+        out = mine_wk[["week", "spend"]].merge(nat, on="week", suffixes=("", "_all"))
         out["week"] = out["week"].dt.date
         ui.show(fig, out.rename(columns={"week": "Week", "spend": names[fips], "spend_all": "All covered counties"}).round(1))
     st.download_button("Download this county's row (CSV)", allc[allc["countyfips"] == fips].to_csv(index=False),
@@ -629,37 +890,50 @@ def explorer() -> None:
 def memo() -> None:
     ui.page_title("Policy memo and methods", "What a policymaker can and cannot conclude, and how every number "
                                              "in these dashboards is built.")
-    base = mg.gap_frame(ui.counties())
-    t = mg.mean_gap_tests(base)
+    h = headline_numbers()
+    c = ui.counties()
+    base, t, prof, black, hvo, sup = h["base"], h["t"], h["prof"], h["black"], h["hvo"], h["sup"]
     md = base.set_index("countyfips")
     pg, mo, bc = md.loc[24033], md.loc[24031], md.loc[24510]
-    d = mg.regression_sample(base)
-    r2 = mg.coef_row(mg.regress(d, ("log_pop", "region", "pooled_rank")))
-    sup = mg.suppression(ui.counties())
+
+    def gap_of(fips: int, outcome: str, race: str = "pooled") -> float:
+        return float(mg.gap_frame(c, race, outcome).set_index("countyfips").loc[fips, "gap"])
+
+    r_base, r_full = h["rt"].iloc[0], h["rt"].iloc[2]
+    ui.takeaway("Target help at <strong>boys' own work and earnings</strong> where they lag girls on their own "
+                "terms, as in Prince George's and Baltimore, and test it with a lottery. Do not use 2020 spending "
+                "data to choose places.")
     tabs = st.tabs(["Policy memo", "Data and methods", "Limitations", "Downloads"])
     with tabs[0]:
         st.markdown(f"""
-**To:** Maryland Governor's Office for Children and the Prince George's County Council  
+**To:** Maryland Governor's Office for Children and the Prince George's County Council
 **Re:** Low-income boys are falling behind girls in Maryland: what the data can and cannot tell you
 
 **Recommendation.** Fund a boys-focused mentoring and summer-jobs program for low-income teens in Prince George's
 County and Baltimore City, allocate its slots by lottery, and roll it out in phases so its effect can be measured.
 
 **What the evidence shows.** Among children from low-income families born 1978–83, girls reach a higher adult
-household income rank than boys in {t['share_girls_ahead']:.0%} of U.S. counties, by {abs(t['mean_gap']):.1f}
-percentile points in the average county *(descriptive)*. Maryland's large jurisdictions far exceed that: the gap is
-{pg['gap']:+.1f} in Prince George's (95% CI {pg['ci_low']:+.1f} to {pg['ci_high']:+.1f}), {bc['gap']:+.1f} in
-Baltimore City and {mo['gap']:+.1f} in Montgomery, against a {base['gap'].median():+.1f} national median
-*(descriptive)*. These counties are large, so their estimates are precise, and Prince George's gap is statistically
-larger than Montgomery's *(descriptive)*. Nationally, girls' advantage is greater in more populous counties and
-where more low-income boys were incarcerated *(descriptive)*.
+*household* income rank than boys in {prof.loc['Household income rank', 'Share where girls are ahead or higher']:.0%}
+of U.S. counties *(descriptive)*. Nationally, though, most of that comes from marriage: on their *own* earnings boys
+out-rank girls in {1 - prof.loc['Individual income rank', 'Share where girls are ahead or higher']:.0%} of counties,
+and girls' household lead reflects that they marry more often and their spouses earn more *(descriptive)*.
+
+Prince George's and Baltimore City are different. Girls lead on household income there
+({pg['gap']:+.1f} and {bc['gap']:+.1f} points, against a {base['gap'].median():+.1f} national median), and they
+also lead on their **own earnings** ({gap_of(24033, 'kir'):+.1f} and {gap_of(24510, 'kir'):+.1f}), while boys'
+**employment rate** is {abs(gap_of(24033, 'working')):.0f} and {abs(gap_of(24510, 'working')):.0f} points lower and
+their incarceration rate {gap_of(24033, 'jail'):.0f} and {gap_of(24510, 'jail'):.0f} points higher *(descriptive)*.
+These are large counties, so the estimates are precise. Next door in Montgomery, the household gap ({mo['gap']:+.1f})
+is almost all marriage: boys and girls earn about the same on their own ({gap_of(24031, 'kir'):+.1f}). Nationally
+the pattern is sharpest for Black children, whose boys trail girls on own earnings
+({black.loc['Individual income rank', 'Gap per child']:+.1f} points per child) and employment
+({black.loc['Employment rate', 'Gap per child']:+.1f} points) *(descriptive)*.
 
 **What it does not show.** None of these numbers shows that a county feature *causes* boys to fall behind. The 2020
-card-spending shock is only weakly related to the gap: holding county size, region and overall mobility fixed, a
-10-point larger April 2020 drop goes with a gap about {10 * r2['Slope']:.2f} points wider, and spending explains
-about 2% of the variation between counties *(predictive)*. It should not be used to target programs. Because the
-outcome is household income, part of the gap may reflect marriage and partners' earnings rather than boys' own
-earnings, and these children are now in their forties.
+card-spending shock predicts the gap only because it tracks what places were already like: without controls a
+10-point smaller April 2020 drop goes with a gap {10 * r_base['Slope']:+.2f} points, but holding fixed county size,
+income, density, poverty and education it is {10 * r_full['Slope']:+.2f} (p = {r_full['p-value']:.2f})
+*(predictive)*. It should not be used to target programs. These children are now in their forties.
 
 **Who is invisible.** To protect privacy, the Atlas withholds estimates for small groups: Black boys' outcome is
 missing in {sup['share']:.0%} of U.S. counties and {sup['by_size'].iloc[0]['share_suppressed']:.0%} of the smallest.
@@ -667,36 +941,50 @@ Small counties are also noisy, so they should not be ranked on raw numbers; use 
 
 **What we would need next.** (1) A causal design: program slots allocated by lottery and a phased rollout across
 school districts *(causal, once run)*. (2) Outcomes by gender for current cohorts from linked school, arrest and
-wage records, with individual rather than household earnings. (3) Privacy-protected access, such as a secure data
-enclave, so that small groups are counted rather than withheld.
+wage records. (3) Privacy-protected access, such as a secure data enclave, so that small groups are counted rather
+than withheld.
 """)
     with tabs[1]:
         st.markdown(f"""
 **Sample.** Opportunity Atlas county file (3,219 rows): drop Puerto Rico (78 rows, no child counts), keep counties
-with both a boys' and a girls' estimate: **{len(base):,} counties** (50 states + DC). Missing values are never set to
-0. Per-child statistics use the {int(base['w'].notna().sum()):,} counties with a child count.
+with both a boys' and a girls' household income estimate: **{len(base):,} counties** (50 states + DC). Missing
+values are never set to 0. Each other outcome uses the counties where both its estimates are published.
 
-**Outcomes.** `kfr`: mean household income rank at ages 31–37 (2014–15) for children whose parents were at the 25th
-percentile, shown 0–100. `jail`: share incarcerated on April 1, 2010. Gap = boys − girls of the same race and county;
-SE = √(SE²boys + SE²girls).
+**Outcomes** (children whose parents were at the 25th percentile, shown 0–100). `kfr`: household income rank
+(own plus spouse's earnings), 2014–15, ages 31–37. `kir`: individual income rank (own earnings only), 2014–15.
+`working`: share with any W-2 earnings in 2015. `married`: share filing as married in 2015. `jail`: share
+incarcerated on April 1, 2010. `spouse_rk`: the spouse's own income rank, among those married in 2015. The simple
+Atlas file supplies `kfr` and `jail`; the others come from the full county file (Table 5).
+Gap = boys − girls of the same race and county; SE = √(SE²boys + SE²girls).
 
-**Reliability adjustment.** Empirical Bayes: signal variance = Var(gap) − mean(SE²); reliability = signal ÷ (signal +
-SE²); adjusted = mean + reliability × (gap − mean).
+**Weights.** Per-child statistics weight counties by the number of children under 18 in the 2000 Census whose
+parents' income was below the national median (the Atlas `count` / `kid_blw_p50_n`, Opportunity Insights'
+preferred weight). 2020 averages weight by 2019 population.
+
+**Reliability adjustment.** Empirical Bayes toward the mean gap of counties of the same size (fifths of the child
+count): signal variance = Var(gap − size mean) − mean(SE²); reliability = signal ÷ (signal + SE²);
+adjusted = size mean + reliability × (gap − size mean).
 
 **2020 shock.** Opportunity Insights Economic Tracker. Affinity card spending (daily, by cardholder's county) and
 Womply small-business revenue and open merchants (weekly, by business location), each a % change against the
-county's own January 2020 level. April 2020 = mean of April 1–30 (Affinity) or of the weeks ending in April (Womply).
-Merged on `countyfips = state × 1000 + county`, one-to-one, row count checked.
+county's own January 2020 level. April 2020 = mean of April 1–30 (Affinity) or of the weeks ending April 5–26
+(Womply). Gap terciles are cut on the reliability-adjusted gap and run from most to least in girls' favour.
 
-**Inference.** Paired and Welch t-tests and an F-test across counties; one-way ANOVA across terciles; χ² for
-suppression by size and region; OLS with HC1 or state-clustered standard errors.
+**Regression.** Gap on the April 2020 change, with pre-2020 controls from the Atlas county covariates (log median
+household income 2016, log density 2010, poverty and college shares 2010) plus log 2019 population, region and
+overall mobility; unweighted, population-weighted or precision-weighted (1 / SE²); optional state fixed effects;
+HC1 or state-clustered standard errors.
+
+**Inference.** Paired t-tests across counties; one-way ANOVA across terciles; χ² for suppression by size and region.
 """)
     with tabs[2]:
         st.markdown(
             "- **Descriptive, not causal.** Every comparison is between county averages.\n"
             "- **Different people, different times.** Outcomes describe adults born 1978–83; the 2020 data describe "
             "everyone who used a card that year.\n"
-            "- **Household income.** A woman's household rank includes her partner's income.\n"
+            "- **Household income and marriage.** A household rank includes a partner's income; compare own income "
+            "and the marriage rate before reading it as earnings.\n"
+            "- **Employment** counts W-2 wages only, so self-employment and informal work are missed.\n"
             "- **Coverage.** Card data cover about half of counties and small-business data about a quarter; both "
             "miss the smallest counties and cash-paying households.\n"
             "- **Privacy.** Withheld subgroup estimates hide exactly the small populations a policy might target.\n"
@@ -704,7 +992,7 @@ suppression by size and region; OLS with HC1 or state-clustered standard errors.
     with tabs[3]:
         st.download_button("Download the county file (CSV)", ui.counties().to_csv(index=False),
                            file_name="counties.csv", mime="text/csv")
-        st.download_button(f"Download the current gaps: {WHO.lower()}{SHORT} (CSV)", G.to_csv(index=False),
+        st.download_button(f"Download the current gaps: {WHO}{SHORT} (CSV)", G.to_csv(index=False),
                            file_name=f"gaps_{RACE}_{OUTCOME}.csv", mime="text/csv")
 
 

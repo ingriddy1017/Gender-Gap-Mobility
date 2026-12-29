@@ -10,3 +10,6 @@ venv/
 
 # 41 MB; scripts/build_data.py downloads it when you rebuild the processed data
 data/raw/tracker/Affinity - County - Daily.csv
+
+# full Atlas county file and covariates; scripts/extract_atlas_extra.py downloads them
+data/raw/_downloads/

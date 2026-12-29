@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mobilitygap"
-version = "1.0.0"
-description = "Where do boys from low-income families fall behind girls? County gender gaps in economic mobility, their precision, and what 2020 private-sector data can and cannot see."
+version = "1.1.0"
+description = "Where do boys from low-income families fall behind girls? County gender gaps in household and own income, work, marriage and incarceration, their precision, and what 2020 private-sector data can and cannot see."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

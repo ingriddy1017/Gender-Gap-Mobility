@@ -94,7 +94,7 @@ for fips, name in [(24033, "Prince George's, MD"), (48495, "Winkler, TX"), (5602
     ax.annotate(name, (r["gap"], r["gap_adj"]), xytext=(6, 4), textcoords="offset points")
 ax.axline((0, 0), slope=1, color=INK, ls="--", lw=1, label="No adjustment")
 ax.set(xlabel="Raw gap (points)", ylabel="Reliability-adjusted gap (points)",
-       title="Noisy estimates are pulled toward the national mean")
+       title="Noisy estimates are pulled toward the mean for counties their size")
 ax.legend(frameon=False, loc="upper left")
 save(fig, "shrinkage")
 
@@ -106,7 +106,8 @@ for (grp, d), color, ls, mk in zip(w.groupby("group", observed=True), [GIRLS, BL
     ax.plot(d["week"], d["value"], color=color, ls=ls, lw=2, marker=mk, markevery=8, ms=6, label=grp)
 ax.axhline(0, color=INK, lw=1)
 ax.axvspan(pd.Timestamp("2020-04-01"), pd.Timestamp("2020-04-30"), color=ACCENT, alpha=.08)
-ax.set(title="Card spending by gap tercile, 2020–21 (population-weighted)", ylabel="% change vs. January 2020")
+ax.set(title="Card spending by tercile of the adjusted gap, 2020–21 (population-weighted)",
+       ylabel="% change vs. January 2020")
 ax.legend(frameon=False, ncol=3, loc="lower right")
 save(fig, "spending_by_tercile")
 
@@ -121,23 +122,36 @@ ax.set(title="Black boys' outcome is withheld mostly in small counties", xlabel=
 ax.invert_yaxis()
 save(fig, "suppression_by_size")
 
-# 7. Regression: slope with and without controls ------------------------------------------------------------
+# 7. Regression: slope with and without pre-2020 controls ----------------------------------------------------
 d = mg.regression_sample(g)
-models = {"(1) No controls": (), "(2) + size, region, mobility": ("log_pop", "region", "pooled_rank"),
-          "(3) + boys' incarceration": ("log_pop", "region", "pooled_rank", "jail_boys")}
-rows = {k: mg.coef_row(mg.regress(d, v)) for k, v in models.items()}
-rows.update({k.replace(")", ", clustered)", 1): mg.coef_row(mg.regress(d, v, se="cluster")) for k, v in models.items()})
-reg = pd.DataFrame(rows).T
-fig, ax = plt.subplots(figsize=(8, 3.4))
-for i, (k, r), mk in zip(range(3), list(reg.iterrows())[:3], ["o", "s", "D"]):
+models = {"(1) No controls": ((), False), "(2) + size, region, mobility": (mg.BASE_CONTROLS, False),
+          "(3) + income, density, poverty, college": (mg.FULL_CONTROLS, False),
+          "(4) + state fixed effects": (mg.FULL_CONTROLS, True)}
+reg = pd.DataFrame({k: mg.coef_row(mg.regress(d, v, se="cluster", state_fe=fe)) for k, (v, fe) in models.items()}).T
+rob = mg.robustness_table(d)
+fig, ax = plt.subplots(figsize=(8.5, 3.8))
+for i, (k, r), mk in zip(range(4), reg.iterrows(), ["o", "s", "D", "^"]):
     ax.errorbar(10 * r["Slope"], i, xerr=[[10 * (r["Slope"] - r["95% CI low"])], [10 * (r["95% CI high"] - r["Slope"])]],
                 fmt=mk, color=ACCENT, ms=8, capsize=4, lw=2)
 ax.axvline(0, color=INK, lw=1)
-ax.set_yticks(range(3), list(reg.index[:3]))
+ax.set_yticks(range(4), list(reg.index))
 ax.invert_yaxis()
-ax.set(xlabel="Change in the gap for a 10-point smaller April 2020 drop (points, 95% CI)",
-       title="Nearly half the 2020 link disappears once county size is held fixed")
+ax.set(xlabel="Change in the gap for a 10-point smaller April 2020 drop (points, 95% CI, state-clustered)",
+       title="The 2020 link disappears once pre-2020 county traits are held fixed")
 save(fig, "regression_slopes")
+
+# 8. Household vs. own income -------------------------------------------------------------------------------
+hvo = mg.household_vs_own(c)
+cols = ["Own income rank", "Household income rank", "Married in 2015 (%)", "Spouse's own income rank (if married)"]
+fig, ax = plt.subplots(figsize=(9, 4.2))
+x = np.arange(len(cols))
+for off, who, color, hatch in [(-.2, "Boys", BOYS, "///"), (.2, "Girls", GIRLS, "")]:
+    bars = ax.bar(x + off, hvo.loc[who, cols], width=.4, color=color, edgecolor="white", hatch=hatch, label=who)
+    ax.bar_label(bars, fmt="%.0f", padding=3)
+ax.set_xticks(x, ["Own income\nrank", "Household\nincome rank", "Married in\n2015 (%)", "Spouse's own\nincome rank"])
+ax.set(title="Boys out-earn girls; girls' household lead comes through marriage", ylabel="Rank or %", ylim=(0, 78))
+ax.legend(frameon=False, loc="upper left")
+save(fig, "household_vs_own")
 
 # Tables -----------------------------------------------------------------------------------------------------
 table(mg.summary_table(g), "summary")
@@ -146,5 +160,8 @@ table(mg.race_gaps(c), "gap_by_race")
 table(mg.shock_table(gg), "april2020_by_gap_tercile", 2)
 table(pd.concat({"By size": bs, "By region": sup["by_region"]}), "suppression_black_boys")
 table(reg, "regression_models", 4)
+table(rob.set_index(["Weighting", "Controls"]), "regression_robustness", 4)
+table(pd.concat({mg.RACES[r]: mg.outcome_profile(c, r).drop(columns="key") for r in mg.RACES}), "gap_by_outcome_and_race")
+table(hvo, "household_vs_own", 2)
 top = g[g["w"] >= 1000].nsmallest(15, "gap_adj")[["name", "gap", "gap_se", "reliability", "gap_adj"]]
 table(top.set_index("name"), "largest_adjusted_gaps", 2)

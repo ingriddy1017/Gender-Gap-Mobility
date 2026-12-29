@@ -24,10 +24,24 @@ GROUP_COLORS = [GIRLS, BLUE, BOYS]                      # tercile 1, 2, 3
 GROUP_SYMBOLS = ["circle", "square", "diamond"]          # shape as well as colour
 GROUP_DASH = ["solid", "dash", "dot"]
 DIVERGING = [[0.0, "#6d0068"], [0.25, "#c86bc2"], [0.5, "#f4f2f6"], [0.75, "#6fbf8e"], [1.0, "#03512a"]]
+DIVERGING_REVERSED = [[p, c] for (p, _), (_, c) in zip(DIVERGING, DIVERGING[::-1])]   # for outcomes where a positive gap favours girls
 FONT = dict(family="Inter, Segoe UI, Helvetica, Arial, sans-serif", size=13, color=INK)
 
-OUTCOME_UNITS = {"kfr": "percentile points", "jail": "percentage points"}
-OUTCOME_SHORT = {"kfr": "income rank", "jail": "incarceration rate"}
+OUTCOME_UNITS = {"kfr": "percentile points", "kir": "percentile points", "working": "percentage points",
+                 "married": "percentage points", "jail": "percentage points"}
+OUTCOME_SHORT = {"kfr": "household income rank", "kir": "own income rank", "working": "employment rate",
+                 "married": "marriage rate", "jail": "incarceration rate"}
+OUTCOME_WHEN = {"kfr": "2014–15, at ages 31–37", "kir": "2014–15, at ages 31–37", "working": "2015, at ages 32–37",
+                "married": "2015, at ages 32–37", "jail": "April 1, 2010, at ages 27–32"}
+OUTCOME_HELP = {
+    "kfr": "Household income rank: percentile in the national distribution of household income (own plus "
+           "spouse's earnings), 2014–15.",
+    "kir": "Own income rank: percentile in the national distribution of individual income (own earnings only), "
+           "2014–15.",
+    "working": "Employment rate: share with any W-2 wage earnings in 2015.",
+    "married": "Marriage rate: share filing their 2015 tax return as married. Neither higher nor lower is 'better'.",
+    "jail": "Incarceration rate: share in a prison, jail or other correctional facility on April 1, 2010.",
+}
 
 
 # ── data (cached) ───────────────────────────────────────────────────────────────────────────────────
@@ -62,13 +76,12 @@ def settings() -> tuple[str, str]:
         ss["init"] = True
     with st.sidebar:
         st.header("What to compare")
-        st.radio("Outcome at ages 31–37", list(mg.OUTCOME_VARS), format_func=mg.OUTCOME_VARS.get, key="outcome",
-                 help="Income rank: household income percentile in 2014–15 (own + spouse). "
-                      "Incarceration: share in jail or prison on April 1, 2010.")
+        st.radio("Adult outcome", list(mg.OUTCOME_VARS), format_func=mg.OUTCOME_VARS.get, key="outcome",
+                 help=" ".join(OUTCOME_HELP.values()))
         st.selectbox("Children of which race", list(mg.RACES), format_func=mg.RACES.get, key="race",
                      help="Boys are always compared with girls of the same race in the same county.")
-        st.caption("All children grew up in low-income families (parents at the 25th income percentile), "
-                   "born 1978–83.")
+        st.caption(f"Measured {OUTCOME_WHEN[ss['outcome']]}. All children grew up in low-income families "
+                   "(parents at the 25th income percentile) and were born 1978–83.")
     want = {k: v for k, v in {"outcome": ss["outcome"], "race": ss["race"]}.items()
             if v != {"outcome": "kfr", "race": "pooled"}[k]}
     if {k: q.get(k) for k in ("outcome", "race") if q.get(k)} != want:
@@ -81,13 +94,33 @@ def settings() -> tuple[str, str]:
 
 
 def girls_better(gap: pd.Series | float, outcome: str):
-    """Income: a negative gap means girls rank higher. Incarceration: a positive gap means boys are jailed more."""
-    return gap < 0 if outcome == "kfr" else gap > 0
+    """Girls ahead: a negative gap for income, employment (and marriage: girls' rate higher); positive for jail."""
+    return mg.girls_ahead(gap, outcome)
 
 
 def gap_words(outcome: str) -> str:
-    return ("boys' rank − girls' rank; below 0 = girls ahead" if outcome == "kfr"
-            else "boys' rate − girls' rate; above 0 = boys incarcerated more")
+    what = "rank" if outcome in ("kfr", "kir") else "rate"
+    tail = {"jail": "above 0 = boys incarcerated more", "married": "below 0 = girls more often married"}.get(
+        outcome, "below 0 = girls ahead")
+    return f"boys' {what} − girls' {what}; {tail}"
+
+
+def ahead_words(outcome: str) -> str:
+    """How to say 'girls ahead' for this outcome."""
+    return "girls' rate is higher" if outcome == "married" else "girls do better"
+
+
+def favour_words(outcome: str) -> tuple[str, str]:
+    """Labels for the two ends of the gap ranking."""
+    if outcome == "married":
+        return "Girls' marriage rate furthest above boys'", "Boys' marriage rate furthest above girls'"
+    return "Most in girls' favour", "Most in boys' favour"
+
+
+def takeaway(text: str) -> None:
+    """One-sentence bottom line at the top of a page."""
+    st.markdown(f'<div class="takeaway" role="note"><span class="label">Bottom line</span>'
+                f'<span class="text">{text}</span></div>', unsafe_allow_html=True)
 
 
 # ── page furniture ──────────────────────────────────────────────────────────────────────────────────
@@ -121,7 +154,7 @@ def finding(num: str, what: str, why: str) -> str:
 def footer() -> None:
     st.markdown(
         """<footer class="footer">Data: Opportunity Insights, <em>The Opportunity Atlas</em> (Chetty, Friedman,
-        Hendren, Jones &amp; Porter 2018), county outcomes for children born 1978–83; Opportunity Insights
+        Hendren, Jones &amp; Porter 2018), county outcomes and covariates for children born 1978–83; Opportunity Insights
         <em>Economic Tracker</em> (Chetty, Friedman, Stepner &amp; the OI Team), Affinity Solutions card spending and
         Womply small-business revenue; county populations from the tracker's GeoIDs file. All numbers are recomputed
         from the committed files.
@@ -233,4 +266,4 @@ def county_map(g: pd.DataFrame, value: str, title: str, colorbar: str, zmax: flo
 
 
 def fmt_gap(x: float, outcome: str) -> str:
-    return f"{x:+.1f} {'pts' if outcome == 'kfr' else 'pp'}"
+    return f"{x:+.1f} {'pts' if outcome in ('kfr', 'kir') else 'pp'}"

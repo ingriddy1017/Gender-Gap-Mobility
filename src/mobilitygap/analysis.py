@@ -6,7 +6,7 @@ import pandas as pd
 import statsmodels.formula.api as smf
 from scipy import stats
 
-from .data import RACES
+from .data import COVARIATES, DIRECTION, OUTCOME_VARS, RACES
 
 SIZE_THIRDS = ["Smaller half", "50th–90th percentile", "Largest 10%"]
 QUINTILES = ["Q1 smallest", "Q2", "Q3", "Q4", "Q5 largest"]
@@ -15,8 +15,14 @@ REGIONS = ["Northeast", "Midwest", "South", "West"]
 
 # ── the gap ─────────────────────────────────────────────────────────────────────────────────────────
 def girls_ahead(gap: pd.Series, outcome: str = "kfr") -> pd.Series:
-    """Girls do better: a higher income rank (gap < 0) or a lower incarceration rate (gap > 0)."""
-    return gap < 0 if outcome == "kfr" else gap > 0
+    """Girls do better: a higher income rank or employment rate (gap < 0) or a lower incarceration rate (gap > 0).
+    For marriage, which is neither better nor worse, this is simply "girls' rate is higher" (gap < 0)."""
+    return gap > 0 if DIRECTION[outcome] < 0 else gap < 0
+
+
+def favour_key(gap: pd.Series, outcome: str = "kfr") -> pd.Series:
+    """Sort key that runs from most in girls' favour (low) to least in girls' favour (high), for any outcome."""
+    return -gap if DIRECTION[outcome] < 0 else gap
 
 
 def gap_frame(c: pd.DataFrame, race: str = "pooled", outcome: str = "kfr") -> pd.DataFrame:
@@ -35,7 +41,8 @@ def gap_frame(c: pd.DataFrame, race: str = "pooled", outcome: str = "kfr") -> pd
         "boys_se": c[f"{b}_se"], "girls_se": c[f"{g}_se"],
         "w_boys": c[f"{race}_male_count"], "w_girls": c[f"{race}_female_count"], "w": c[f"{race}_pooled_count"],
         "spend_apr": c["spend_apr"], "revenue_apr": c["revenue_apr"], "merchants_apr": c["merchants_apr"],
-        "pooled_rank": c["kfr_pooled_pooled_p25"], "jail_boys": c["jail_pooled_male_p25"],
+        "pooled_rank": c["kfr_pooled_pooled_p25"],
+        **{k: c[k] for k in COVARIATES},
     })
     d = d[d["boys"].notna() & d["girls"].notna()].copy()
     d["gap"] = d["boys"] - d["girls"]
@@ -105,16 +112,25 @@ def precision_table(g: pd.DataFrame) -> pd.DataFrame:
 
 
 def shrink(g: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
-    """Reliability-adjusted gaps (empirical Bayes): pull each county toward the national mean in proportion to its
-    noise. reliability = signal variance / (signal variance + se²). Precise counties barely move; small ones move
-    most of the way, so rankings stop being driven by sampling error."""
-    mu = g["gap"].mean()
-    signal = max(g["gap"].var() - (g["gap_se"] ** 2).mean(), 1e-6)
+    """Reliability-adjusted gaps (empirical Bayes). Each county is pulled toward the average gap of counties of its
+    size (fifth of the child-count distribution), in proportion to its noise:
+        prior    = mean gap in the county's size fifth (the 2 counties without a child count use the national mean)
+        signal   = Var(gap − prior) − mean(SE²)          the spread of true gaps around their size-group mean
+        reliability = signal / (signal + SE²);  adjusted = prior + reliability × (gap − prior)
+    Shrinking toward the size-group mean rather than the national mean matters because the gap grows with county
+    size: small counties' true gaps are smaller, so pulling them toward the national mean would overstate them."""
     out = g.copy()
+    size = pd.qcut(out["w"], 5, labels=QUINTILES)
+    prior = out.groupby(size, observed=True)["gap"].transform("mean")
+    out["prior"] = prior.fillna(out["gap"].mean())
+    resid = out["gap"] - out["prior"]
+    signal = max(resid.var() - (out["gap_se"] ** 2).mean(), 1e-6)
     out["reliability"] = signal / (signal + out["gap_se"] ** 2)
-    out["gap_adj"] = mu + out["reliability"] * (out["gap"] - mu)
+    out["gap_adj"] = out["prior"] + out["reliability"] * resid
     out["gap_adj_se"] = np.sqrt(out["reliability"]) * out["gap_se"]
-    return out, {"prior_mean": mu, "signal_sd": np.sqrt(signal), "total_sd": g["gap"].std()}
+    priors = out.groupby(size, observed=True)["gap"].mean()
+    return out, {"prior_mean": out["gap"].mean(), "priors": priors, "signal_sd": np.sqrt(signal),
+                 "total_sd": g["gap"].std()}
 
 
 def compare(g: pd.DataFrame, a: int, b: int) -> dict:
@@ -127,46 +143,43 @@ def compare(g: pd.DataFrame, a: int, b: int) -> dict:
             "p": 2 * stats.norm.sf(abs(z)), "lo": diff - 1.96 * se, "hi": diff + 1.96 * se}
 
 
-def mean_gap_tests(g: pd.DataFrame) -> dict:
-    """Welch (boys vs. girls as two samples), paired (the same county in both), F for equal variances, and the
-    per-child mean with a weighted (HC1) confidence interval."""
-    welch = stats.ttest_ind(g["boys"], g["girls"], equal_var=False)
+def mean_gap_tests(g: pd.DataFrame, outcome: str = "kfr") -> dict:
+    """Paired t-test (each county contributes a boys' and a girls' estimate), the per-county mean gap with a t
+    interval, and the per-child mean with a weighted (HC1) confidence interval."""
     paired = stats.ttest_rel(g["boys"], g["girls"])
     n = len(g)
     se = g["gap"].std() / np.sqrt(n)
     tcrit = stats.t.ppf(.975, n - 1)
-    f = g["boys"].var() / g["girls"].var()
-    p_f = 2 * min(stats.f.cdf(f, n - 1, n - 1), stats.f.sf(f, n - 1, n - 1))
     d = g[g["w"].notna()]
     wfit = smf.wls("gap ~ 1", data=d, weights=d["w"]).fit(cov_type="HC1")
     wlo, whi = wfit.conf_int().loc["Intercept"]
     return {"n": n, "mean_boys": g["boys"].mean(), "mean_girls": g["girls"].mean(), "mean_gap": g["gap"].mean(),
-            "gap_lo": g["gap"].mean() - tcrit * se, "gap_hi": g["gap"].mean() + tcrit * se,
-            "welch_t": welch.statistic, "welch_p": welch.pvalue, "paired_t": paired.statistic,
-            "paired_p": paired.pvalue, "f": f, "f_p": p_f, "share_girls_ahead": (g["gap"] < 0).mean(),
-            "corr": g["boys"].corr(g["girls"]), "wmean_gap": wfit.params["Intercept"], "wgap_lo": wlo,
-            "wgap_hi": whi}
+            "median_gap": g["gap"].median(), "gap_lo": g["gap"].mean() - tcrit * se,
+            "gap_hi": g["gap"].mean() + tcrit * se, "paired_t": paired.statistic, "paired_p": paired.pvalue,
+            "share_girls_ahead": girls_ahead(g["gap"], outcome).mean(), "corr": g["boys"].corr(g["girls"]),
+            "wmean_gap": wfit.params["Intercept"], "wgap_lo": wlo, "wgap_hi": whi}
 
 
 # ── the 2020 shock ──────────────────────────────────────────────────────────────────────────────────
 GROUPINGS = {
-    "gap": ("Gap tercile", ["T1: girls far ahead", "T2: middle", "T3: smallest gap"]),
+    "gap": ("Gap tercile", ["T1: most in girls' favour", "T2: middle", "T3: least in girls' favour"]),
     "both": ("Overall mobility tercile", ["Low mobility", "Middle mobility", "High mobility"]),
     "size": ("Size tercile (children)", ["Smallest third", "Middle third", "Largest third"]),
 }
 
 
-def add_groups(g: pd.DataFrame, by: str = "gap") -> pd.DataFrame:
-    """Terciles cut on every county in the sample (not just the ones a firm covers)."""
-    col = {"gap": "gap", "both": "both", "size": "w"}[by]
+def add_groups(g: pd.DataFrame, by: str = "gap", outcome: str = "kfr", adjusted: bool = True) -> pd.DataFrame:
+    """Terciles cut on every county in the sample (not just the ones a firm covers).
+
+    Gap terciles run from most to least in girls' favour whatever the outcome, and by default are cut on the
+    reliability-adjusted gap, so the extreme thirds are not filled with small counties whose raw gaps are noise."""
     out = g.copy()
-    out["group"] = pd.qcut(out[col], 3, labels=GROUPINGS[by][1])
+    if by == "gap":
+        key = favour_key(out["gap_adj"] if adjusted and "gap_adj" in out else out["gap"], outcome)
+    else:
+        key = out[{"both": "both", "size": "w"}[by]]
+    out["group"] = pd.qcut(key, 3, labels=GROUPINGS[by][1])
     return out
-
-
-def tercile_cuts(g: pd.DataFrame, by: str = "gap") -> np.ndarray:
-    col = {"gap": "gap", "both": "both", "size": "w"}[by]
-    return g[col].quantile([1 / 3, 2 / 3]).to_numpy()
 
 
 def shock_table(g: pd.DataFrame, weighted: bool = True) -> pd.DataFrame:
@@ -236,7 +249,7 @@ def suppression(c: pd.DataFrame, race: str = "black", sex: str = "male", outcome
     """Where the Atlas withholds a subgroup estimate (too few children to publish safely), by size and region.
     Base: the 3,120 counties of the main sample. Missing = suppressed, never 0."""
     col = f"{outcome}_{race}_{sex}_p25"
-    d = c.assign(suppressed=c[col].isna(), w=c["pooled_pooled_count"])
+    d = c[["countyfips", "region", "county_pop2019"]].assign(suppressed=c[col].isna(), w=c["pooled_pooled_count"])
     d["size"] = pd.qcut(d["w"], 5, labels=QUINTILES)          # the 2 counties without a child count get no size
     out = {"column": col, "n": len(d), "suppressed": int(d["suppressed"].sum()),
            "share": d["suppressed"].mean(),
@@ -252,27 +265,66 @@ def suppression(c: pd.DataFrame, race: str = "black", sex: str = "male", outcome
 
 
 # ── regression ──────────────────────────────────────────────────────────────────────────────────────
-CONTROLS = {
+CONTROLS = {  # key: (label, formula term); every control is measured before 2020
     "log_pop": ("County size (log 2019 population)", "log_pop"),
     "region": ("Census region", "C(region)"),
     "pooled_rank": ("Overall mobility (pooled income rank)", "pooled_rank"),
-    "jail_boys": ("Boys' incarceration rate", "jail_boys"),
+    "log_income": ("County income (log median household income, 2016)", "log_income"),
+    "log_density": ("Density (log people per square mile, 2010)", "log_density"),
+    "poverty": ("Poverty rate, 2010 (%)", "poverty"),
+    "college": ("College-educated adults, 2010 (%)", "college"),
+    "black_share": ("Black share of the population, 2010 (%)", "black_share"),
 }
+BASE_CONTROLS = ("log_pop", "region", "pooled_rank")
+FULL_CONTROLS = ("log_pop", "region", "pooled_rank", "log_income", "log_density", "poverty", "college")
+WEIGHTS = {"none": "Unweighted (each county once)", "population": "Population-weighted",
+           "precision": "Precision-weighted (1 / SE²)"}
 
 
 def regression_sample(g: pd.DataFrame, x: str = "spend_apr") -> pd.DataFrame:
-    d = g.dropna(subset=["gap", x, "county_pop2019", "pooled_rank", "jail_boys"]).copy()
+    """Counties with the regressor, the gap and every control, so all models use the same counties."""
+    d = g.dropna(subset=["gap", x, "county_pop2019", "pooled_rank", *COVARIATES]).copy()
     d["log_pop"] = np.log(d["county_pop2019"])
+    d["log_income"] = np.log(d["med_hhinc2016"])
+    d["log_density"] = np.log(d["popdensity2010"].clip(lower=0.1))
+    d["poverty"] = 100 * d["poor_share2010"]
+    d["college"] = 100 * d["frac_coll_plus2010"]
+    d["black_share"] = 100 * d["share_black2010"]
     return d
 
 
 def regress(d: pd.DataFrame, controls: tuple = (), x: str = "spend_apr", se: str = "HC1",
-            weighted: bool = False):
-    """OLS (or population-weighted WLS) of the gap on a regressor plus controls. Robust (HC1) or state-clustered SEs."""
-    rhs = " + ".join([x] + [CONTROLS[k][1] for k in controls])
+            weights: str | bool = "none", state_fe: bool = False):
+    """OLS or WLS of the gap on a regressor plus controls. Robust (HC1) or state-clustered SEs.
+    weights: "none", "population" (2019 population) or "precision" (1 / SE² of the gap, which down-weights the
+    noisy small counties). state_fe adds a dummy for every state (then region is redundant and dropped)."""
+    if weights is True:
+        weights = "population"
+    elif weights is False:
+        weights = "none"
+    terms = [CONTROLS[k][1] for k in controls if not (state_fe and k == "region")]
+    rhs = " + ".join([x] + terms + (["C(state)"] if state_fe else []))
     kw = {"cov_type": "cluster", "cov_kwds": {"groups": d["state"]}} if se == "cluster" else {"cov_type": "HC1"}
-    model = smf.wls(f"gap ~ {rhs}", data=d, weights=d["county_pop2019"]) if weighted else smf.ols(f"gap ~ {rhs}", data=d)
+    if weights == "none":
+        model = smf.ols(f"gap ~ {rhs}", data=d)
+    else:
+        w = d["county_pop2019"] if weights == "population" else 1 / d["gap_se"] ** 2
+        model = smf.wls(f"gap ~ {rhs}", data=d, weights=w)
     return model.fit(**kw)
+
+
+def robustness_table(d: pd.DataFrame, x: str = "spend_apr") -> pd.DataFrame:
+    """The slope on x under every weighting, with no controls, the base controls, the full pre-2020 controls, and
+    the full controls plus state fixed effects. Standard errors are clustered by state throughout."""
+    rows = []
+    specs = [("No controls", (), False), ("Size, region, mobility", BASE_CONTROLS, False),
+             ("+ income, density, poverty, college", FULL_CONTROLS, False),
+             ("+ state fixed effects", FULL_CONTROLS, True)]
+    for wkey, wlabel in WEIGHTS.items():
+        for label, ctl, fe in specs:
+            r = coef_row(regress(d, ctl, x, "cluster", wkey, fe), x)
+            rows.append({"Weighting": wlabel, "Controls": label, **r})
+    return pd.DataFrame(rows)
 
 
 def coef_row(fit, x: str = "spend_apr") -> dict:
@@ -284,8 +336,10 @@ def coef_row(fit, x: str = "spend_apr") -> dict:
 def balance_table(d: pd.DataFrame, x: str = "spend_apr") -> pd.DataFrame:
     """Split at the median of x: do counties with bigger and smaller drops look alike on pre-2020 traits?"""
     big = d[x] < d[x].median()
-    covs = {"Log 2019 population": d["log_pop"], "Overall mobility (rank)": d["pooled_rank"],
-            "Boys' incarceration rate (%)": d["jail_boys"], "Gap standard error": d["gap_se"]}
+    covs = {"Log 2019 population": d["log_pop"], "Log median household income, 2016": d["log_income"],
+            "Log density, 2010": d["log_density"], "Poverty rate, 2010 (%)": d["poverty"],
+            "College-educated adults, 2010 (%)": d["college"], "Overall mobility (rank)": d["pooled_rank"],
+            "Gap standard error": d["gap_se"]}
     for r in REGIONS:
         covs[f"Share in the {r}"] = (d["region"] == r).astype(float)
     rows = {}
@@ -306,3 +360,44 @@ def race_gaps(c: pd.DataFrame, outcome: str = "kfr") -> pd.DataFrame:
                      "Mean gap (per child)": wmean(g["gap"], g["w"]), "Share where girls are ahead": girls_ahead(g["gap"], outcome).mean(),
                      "Median gap SE": g["gap_se"].median()})
     return pd.DataFrame(rows).set_index("Race")
+
+
+# ── household vs. own income ────────────────────────────────────────────────────────────────────────
+def outcome_profile(c: pd.DataFrame, race: str = "pooled") -> pd.DataFrame:
+    """The boys-minus-girls gap on every outcome, for one race, each on the counties where it is published."""
+    rows = []
+    for o, label in OUTCOME_VARS.items():
+        g = gap_frame(c, race, o)
+        rows.append({"Outcome": label, "key": o, "Counties": len(g),
+                     "Boys (per child)": wmean(g["boys"], g["w"]), "Girls (per child)": wmean(g["girls"], g["w"]),
+                     "Gap per county": g["gap"].mean(), "Gap per child": wmean(g["gap"], g["w"]),
+                     "Share where girls are ahead or higher": girls_ahead(g["gap"], o).mean()})
+    return pd.DataFrame(rows).set_index("Outcome")
+
+
+def household_vs_own(c: pd.DataFrame, race: str = "pooled") -> pd.DataFrame:
+    """Per-child means for boys and girls: own income rank, household income rank, share married, and the
+    spouse's own income rank. Counties with every estimate for both sexes."""
+    rows = {}
+    need = [f"{o}_{race}_{s}_p25" for o in ("kfr", "kir", "married", "spouse_rk") for s in ("male", "female")]
+    d = c.dropna(subset=need)
+    w = d[f"{race}_pooled_count"]
+    for s, label in [("male", "Boys"), ("female", "Girls")]:
+        rows[label] = {"Own income rank": wmean(d[f"kir_{race}_{s}_p25"], w),
+                       "Household income rank": wmean(d[f"kfr_{race}_{s}_p25"], w),
+                       "Married in 2015 (%)": wmean(d[f"married_{race}_{s}_p25"], w),
+                       "Spouse's own income rank (if married)": wmean(d[f"spouse_rk_{race}_{s}_p25"], w)}
+    t = pd.DataFrame(rows).T
+    t.loc["Gap: boys − girls"] = t.loc["Boys"] - t.loc["Girls"]
+    t.attrs["counties"] = len(d)
+    return t
+
+
+def gap_by_size(c: pd.DataFrame, outcomes: tuple = ("kfr", "kir", "working", "married"), race: str = "pooled"):
+    """Mean gap by county-size fifth for several outcomes (each county once)."""
+    out = {}
+    for o in outcomes:
+        g = gap_frame(c, race, o)
+        g = g[g["w"].notna()]
+        out[OUTCOME_VARS[o]] = g.groupby(pd.qcut(g["w"], 5, labels=QUINTILES), observed=True)["gap"].mean()
+    return pd.DataFrame(out)
