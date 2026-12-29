@@ -51,3 +51,16 @@ def test_explorer_rank_reads_the_right_way(monkeypatch):
     at = open_page(monkeypatch, "explorer")
     text = " ".join(m.value for m in at.markdown)
     assert "**3 of 3,120**" in text and "more in girls' favour than **99.9%**" in text
+
+
+def test_app_recovers_from_a_stale_module(monkeypatch):
+    # Streamlit Cloud keeps modules in memory across a redeploy. A stale `ui` without the new helpers must be reloaded.
+    import sys
+    import types
+    import ui as real_ui
+    stale = types.ModuleType("ui")
+    stale.__file__ = real_ui.__file__
+    monkeypatch.setitem(sys.modules, "ui", stale)
+    at = open_page(monkeypatch, "overview")
+    assert not at.exception, at.exception
+    assert hasattr(sys.modules["ui"], "favour_words")

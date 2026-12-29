@@ -8,12 +8,40 @@ import os
 
 from pathlib import Path
 
+import importlib
+import sys
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-import ui
+
+def _reload_if_updated() -> None:
+    """Streamlit Cloud keeps imported modules in memory across a redeploy, so a new page script could call an old
+    `ui` or `mobilitygap`. Reload any of them whose file changed since it was loaded (submodules first)."""
+    order = ["mobilitygap.data", "mobilitygap.analysis", "mobilitygap", "ui"]
+    for name in order:
+        mod = sys.modules.get(name)
+        path = getattr(mod, "__file__", None)
+        if mod is None or path is None:
+            continue
+        stamp = os.path.getmtime(path) if name != "mobilitygap" else max(
+            os.path.getmtime(p) for p in Path(path).parent.glob("*.py"))
+        if getattr(mod, "_loaded_stamp", None) != stamp:
+            mod = importlib.reload(mod)
+            mod._loaded_stamp = stamp
+
+
+_reload_if_updated()
+import ui  # noqa: E402
+
+for _name in ("mobilitygap.data", "mobilitygap.analysis", "mobilitygap", "ui"):     # stamp fresh imports too
+    _m = sys.modules.get(_name)
+    if _m is not None and not hasattr(_m, "_loaded_stamp"):
+        _p = _m.__file__
+        _m._loaded_stamp = os.path.getmtime(_p) if _name != "mobilitygap" else max(
+            os.path.getmtime(p) for p in Path(_p).parent.glob("*.py"))
 from ui import BLUE, BOYS, GIRLS, GROUP_COLORS, GROUP_DASH, GROUP_SYMBOLS, INK, MUTED, mg
 
 st.set_page_config(page_title="Gender Gap Mobility", page_icon=str(Path(__file__).with_name("blank_icon.png")),
